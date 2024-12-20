@@ -1,173 +1,140 @@
 import { Product } from '../types/product';
 
 export interface CatalogExportOptions {
-  format: 'json' | 'csv' | 'xml' | 'pdf';
+  format: 'csv' | 'json' | 'excel';
   includePricing?: boolean;
-  includeMetadata?: boolean;
-  filters?: {
-    category?: string;
-    tags?: string[];
-    priceRange?: { min: number; max: number };
-  };
+  includeCategories?: boolean;
+  includeTags?: boolean;
 }
 
 export class CatalogExportService {
-  static async exportProducts(
-    products: Product[],
+  static async exportCatalog(
+    products: Product[], 
     options: CatalogExportOptions
-  ): Promise<Blob> {
-    const filteredProducts = this.applyFilters(products, options.filters);
+  ): Promise<{ data: Buffer | string; filename: string }> {
+    const { format, includePricing = true, includeCategories = true, includeTags = true } = options;
     
-    switch (options.format) {
-      case 'json':
-        return this.exportToJson(filteredProducts, options);
+    switch (format) {
       case 'csv':
-        return this.exportToCsv(filteredProducts, options);
-      case 'xml':
-        return this.exportToXml(filteredProducts, options);
-      case 'pdf':
-        return this.exportToPdf(filteredProducts, options);
+        return {
+          data: this.generateCSV(products, { includePricing, includeCategories, includeTags }),
+          filename: `catalog-${new Date().toISOString().split('T')[0]}.csv`
+        };
+      case 'json':
+        return {
+          data: JSON.stringify(this.formatForExport(products, { includePricing, includeCategories, includeTags }), null, 2),
+          filename: `catalog-${new Date().toISOString().split('T')[0]}.json`
+        };
+      case 'excel':
+        // For now we'll return CSV as excel since Excel can open CSVs
+        return {
+          data: this.generateCSV(products, { includePricing, includeCategories, includeTags }),
+          filename: `catalog-${new Date().toISOString().split('T')[0]}.xlsx`
+        };
       default:
-        throw new Error(`Unsupported export format: ${options.format}`);
+        throw new Error(`Unsupported export format: ${format}`);
     }
   }
 
-  private static applyFilters(
-    products: Product[],
-    filters?: CatalogExportOptions['filters']
-  ): Product[] {
-    if (!filters) return products;
+  private static generateCSV(
+    products: Product[], 
+    options: { includePricing: boolean; includeCategories: boolean; includeTags: boolean }
+  ): string {
+    const headers = ['ID', 'Name', 'Description', 'SKU'];
     
-    return products.filter(product => {
-      if (filters.category && product.category !== filters.category) {
-        return false;
-      }
-      
-      if (filters.tags && filters.tags.length > 0) {
-        const hasMatchingTag = filters.tags.some(tag => 
-          product.tags?.includes(tag)
-        );
-        if (!hasMatchingTag) return false;
-      }
-      
-      if (filters.priceRange) {
-        if (
-          product.price < filters.priceRange.min || 
-          product.price > filters.priceRange.max
-        ) {
-          return false;
-        }
-      }
-      
-      return true;
-    });
-  }
-
-  private static async exportToJson(
-    products: Product[],
-    options: CatalogExportOptions
-  ): Promise<Blob> {
-    const processedProducts = products.map(p => ({
-      id: p.id,
-      name: p.name,
-      description: p.description,
-      category: p.category,
-      tags: p.tags,
-      images: p.images,
-      ...(options.includePricing && { price: p.price }),
-      ...(options.includeMetadata && { metadata: p.metadata }),
-    }));
+    if (options.includePricing) {
+      headers.push('Price', 'CompareAtPrice');
+    }
     
-    const jsonString = JSON.stringify(processedProducts, null, 2);
-    return new Blob([jsonString], { type: 'application/json' });
-  }
-
-  private static async exportToCsv(
-    products: Product[],
-    options: CatalogExportOptions
-  ): Promise<Blob> {
-    // Build CSV header
-    let headers = ['ID', 'Name', 'Description', 'Category'];
-    if (options.includePricing) headers.push('Price');
-    if (options.includeMetadata) headers.push('Metadata');
+    if (options.includeCategories) {
+      headers.push('Category', 'Subcategory');
+    }
     
-    const csvRows = [headers.join(',')];
+    if (options.includeTags) {
+      headers.push('Tags');
+    }
+    
+    headers.push('Inventory Count', 'Status', 'CreatedAt', 'UpdatedAt');
+    
+    const rows = [headers.join(',')];
     
     for (const product of products) {
-      const row = [
-        this.escapeCsvValue(product.id),
-        this.escapeCsvValue(product.name),
-        this.escapeCsvValue(product.description),
-        this.escapeCsvValue(product.category),
+      const row: string[] = [
+        product.id,
+        this.escapeCSVField(product.name),
+        this.escapeCSVField(product.description || ''),
+        product.sku
       ];
       
       if (options.includePricing) {
-        row.push(this.escapeCsvValue(String(product.price)));
+        row.push(
+          product.price ? product.price.toString() : '',
+          product.compareAtPrice ? product.compareAtPrice.toString() : ''
+        );
       }
       
-      if (options.includeMetadata) {
-        row.push(this.escapeCsvValue(JSON.stringify(product.metadata)));
+      if (options.includeCategories) {
+        row.push(
+          product.category || '',
+          product.subcategory || ''
+        );
       }
       
-      csvRows.push(row.join(','));
+      if (options.includeTags) {
+        row.push(product.tags ? product.tags.join('|') : '');
+      }
+      
+      row.push(
+        product.inventoryCount.toString(),
+        product.status,
+        product.createdAt.toISOString(),
+        product.updatedAt.toISOString()
+      );
+      
+      rows.push(row.join(','));
     }
     
-    return new Blob([csvRows.join('\n')], { type: 'text/csv' });
+    return rows.join('\n');
   }
 
-  private static escapeCsvValue(value: string): string {
-    if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-      return `"${value.replace(/"/g, '""')}"`;
+  private static escapeCSVField(field: string): string {
+    if (field.includes(',') || field.includes('\n') || field.includes('"')) {
+      return `"${field.replace(/"/g, '""')}"`;
     }
-    return value;
+    return field;
   }
 
-  private static async exportToXml(
-    products: Product[],
-    options: CatalogExportOptions
-  ): Promise<Blob> {
-    let xmlString = '<?xml version="1.0" encoding="UTF-8"?>\n<catalog>\n';
-    
-    for (const product of products) {
-      xmlString += '  <product>\n';
-      xmlString += `    <id>${this.escapeXmlValue(product.id)}</id>\n`;
-      xmlString += `    <name>${this.escapeXmlValue(product.name)}</name>\n`;
-      xmlString += `    <description>${this.escapeXmlValue(product.description)}</description>\n`;
-      xmlString += `    <category>${this.escapeXmlValue(product.category)}</category>\n`;
+  private static formatForExport(
+    products: Product[], 
+    options: { includePricing: boolean; includeCategories: boolean; includeTags: boolean }
+  ): any[] {
+    return products.map(product => {
+      const formattedProduct: any = {
+        id: product.id,
+        name: product.name,
+        description: product.description,
+        sku: product.sku,
+        inventoryCount: product.inventoryCount,
+        status: product.status,
+        createdAt: product.createdAt,
+        updatedAt: product.updatedAt
+      };
       
       if (options.includePricing) {
-        xmlString += `    <price>${product.price}</price>\n`;
+        formattedProduct.price = product.price;
+        formattedProduct.compareAtPrice = product.compareAtPrice;
       }
       
-      if (options.includeMetadata && product.metadata) {
-        xmlString += `    <metadata>${JSON.stringify(product.metadata)}</metadata>\n`;
+      if (options.includeCategories) {
+        formattedProduct.category = product.category;
+        formattedProduct.subcategory = product.subcategory;
       }
       
-      xmlString += '  </product>\n';
-    }
-    
-    xmlString += '</catalog>';
-    return new Blob([xmlString], { type: 'application/xml' });
-  }
-
-  private static escapeXmlValue(value: string): string {
-    return value
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&apos;');
-  }
-
-  private static async exportToPdf(
-    products: Product[],
-    options: CatalogExportOptions
-  ): Promise<Blob> {
-    // This would require a PDF library like jsPDF or Puppeteer
-    // For now, we'll return a placeholder implementation
-    const pdfContent = `Catalog Export\n${products.length} Products\n\n` + 
-      products.map(p => `${p.name} - $${p.price}`).join('\n');
+      if (options.includeTags) {
+        formattedProduct.tags = product.tags;
+      }
       
-    return new Blob([pdfContent], { type: 'application/pdf' });
+      return formattedProduct;
+    });
   }
 }
