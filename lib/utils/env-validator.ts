@@ -1,37 +1,29 @@
-export interface EnvironmentConfig {
-  DATABASE_URL: string;
-  OPENAI_API_KEY: string;
-  PRICING_API_KEY: string;
-  CATALOG_FEED_URL: string;
-  AWS_ACCESS_KEY_ID: string;
-  AWS_SECRET_ACCESS_KEY: string;
-  S3_BUCKET_NAME: string;
-}
+import { z } from 'zod';
 
-export function validateEnvironment(): EnvironmentConfig {
-  const requiredEnvVars = [
-    'DATABASE_URL',
-    'OPENAI_API_KEY',
-    'PRICING_API_KEY',
-    'CATALOG_FEED_URL',
-    'AWS_ACCESS_KEY_ID',
-    'AWS_SECRET_ACCESS_KEY',
-    'S3_BUCKET_NAME',
-  ];
+const envSchema = z.object({
+  DATABASE_URL: z.string().url(),
+  OPENAI_API_KEY: z.string().min(1),
+  PINECONE_API_KEY: z.string().min(1),
+  PINECONE_INDEX_NAME: z.string().min(1),
+  CATALOG_MAX_PRODUCTS: z.coerce.number().min(1).default(1000),
+  CATALOG_REFRESH_INTERVAL: z.coerce.number().min(60).default(3600), // 1 hour default
+  PRICING_API_ENDPOINT: z.string().url(),
+  PRICING_API_KEY: z.string().min(1),
+});
 
-  const missingEnvVars = requiredEnvVars.filter(envVar => !process.env[envVar]);
+export type EnvConfig = z.infer<typeof envSchema>;
 
-  if (missingEnvVars.length > 0) {
-    throw new Error(`Missing required environment variables: ${missingEnvVars.join(', ')}`);
+export const validateEnv = (): EnvConfig => {
+  try {
+    return envSchema.parse(process.env);
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      console.error('Environment validation failed:');
+      error.errors.forEach((err) => {
+        console.error(`  ${err.path.join('.')}: ${err.message}`);
+      });
+      throw new Error('Invalid environment configuration');
+    }
+    throw error;
   }
-
-  return {
-    DATABASE_URL: process.env.DATABASE_URL!,
-    OPENAI_API_KEY: process.env.OPENAI_API_KEY!,
-    PRICING_API_KEY: process.env.PRICING_API_KEY!,
-    CATALOG_FEED_URL: process.env.CATALOG_FEED_URL!,
-    AWS_ACCESS_KEY_ID: process.env.AWS_ACCESS_KEY_ID!,
-    AWS_SECRET_ACCESS_KEY: process.env.AWS_SECRET_ACCESS_KEY!,
-    S3_BUCKET_NAME: process.env.S3_BUCKET_NAME!,
-  };
-}
+};
