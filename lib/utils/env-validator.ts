@@ -1,29 +1,29 @@
 import { z } from 'zod';
 
 const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   DATABASE_URL: z.string().url(),
-  OPENAI_API_KEY: z.string().min(1),
-  PINECONE_API_KEY: z.string().min(1),
-  PINECONE_INDEX_NAME: z.string().min(1),
-  CATALOG_MAX_PRODUCTS: z.coerce.number().min(1).default(1000),
-  CATALOG_REFRESH_INTERVAL: z.coerce.number().min(60).default(3600), // 1 hour default
-  PRICING_API_ENDPOINT: z.string().url(),
-  PRICING_API_KEY: z.string().min(1),
+  OPENAI_API_KEY: z.string().min(1).optional(),
+  ANTHROPIC_API_KEY: z.string().min(1).optional(),
+  MARKET_DATA_API_KEY: z.string().min(1).optional(),
+  INVENTORY_FEED_URL: z.string().url().optional(),
+  REDIS_URL: z.string().url().optional(),
 });
 
-export type EnvConfig = z.infer<typeof envSchema>;
-
-export const validateEnv = (): EnvConfig => {
+export function validateEnv() {
   try {
-    return envSchema.parse(process.env);
+    const parsed = envSchema.parse(process.env);
+    return parsed;
   } catch (error) {
     if (error instanceof z.ZodError) {
-      console.error('Environment validation failed:');
-      error.errors.forEach((err) => {
-        console.error(`  ${err.path.join('.')}: ${err.message}`);
-      });
-      throw new Error('Invalid environment configuration');
+      const { fieldErrors } = error.flatten();
+      const errorMessage = Object.entries(fieldErrors)
+        .map(([field, errors]) => `${field}: ${errors?.join(', ')}`)
+        .join('; ');
+      throw new Error(`Environment validation failed: ${errorMessage}`);
     }
     throw error;
   }
-};
+}
+
+export type ValidEnv = z.infer<typeof envSchema>;
