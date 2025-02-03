@@ -1,140 +1,79 @@
+import fs from 'fs/promises';
+import path from 'path';
 import { Product } from '../types/product';
+import { getProducts } from './product-processing.service';
 
-export interface CatalogExportOptions {
-  format: 'csv' | 'json' | 'excel';
-  includePricing?: boolean;
-  includeCategories?: boolean;
-  includeTags?: boolean;
+interface ExportOptions {
+  format: 'json' | 'csv' | 'xml';
+  category?: string;
 }
 
-export class CatalogExportService {
-  static async exportCatalog(
-    products: Product[], 
-    options: CatalogExportOptions
-  ): Promise<{ data: Buffer | string; filename: string }> {
-    const { format, includePricing = true, includeCategories = true, includeTags = true } = options;
+class CatalogExportService {
+  async exportAll(format: string): Promise<any> {
+    const products = await getProducts();
+    return this.formatData(products, format);
+  }
+
+  async exportByCategory(category: string, format: string): Promise<any> {
+    const products = await getProducts();
+    const filteredProducts = products.filter(
+      product => product.category.toLowerCase() === category.toLowerCase()
+    );
     
-    switch (format) {
+    return this.formatData(filteredProducts, format);
+  }
+
+  private formatData(products: Product[], format: string): any {
+    switch (format.toLowerCase()) {
       case 'csv':
-        return {
-          data: this.generateCSV(products, { includePricing, includeCategories, includeTags }),
-          filename: `catalog-${new Date().toISOString().split('T')[0]}.csv`
-        };
+        return this.toCSV(products);
+      case 'xml':
+        return this.toXML(products);
       case 'json':
-        return {
-          data: JSON.stringify(this.formatForExport(products, { includePricing, includeCategories, includeTags }), null, 2),
-          filename: `catalog-${new Date().toISOString().split('T')[0]}.json`
-        };
-      case 'excel':
-        // For now we'll return CSV as excel since Excel can open CSVs
-        return {
-          data: this.generateCSV(products, { includePricing, includeCategories, includeTags }),
-          filename: `catalog-${new Date().toISOString().split('T')[0]}.xlsx`
-        };
       default:
-        throw new Error(`Unsupported export format: ${format}`);
+        return products;
     }
   }
 
-  private static generateCSV(
-    products: Product[], 
-    options: { includePricing: boolean; includeCategories: boolean; includeTags: boolean }
-  ): string {
-    const headers = ['ID', 'Name', 'Description', 'SKU'];
+  private toCSV(products: Product[]): string {
+    if (products.length === 0) return '';
     
-    if (options.includePricing) {
-      headers.push('Price', 'CompareAtPrice');
-    }
+    const headers = Object.keys(products[0]);
+    const csvRows = [
+      headers.join(','),
+      ...products.map(product => {
+        const values = headers.map(header => {
+          const value = product[header as keyof Product];
+          if (typeof value === 'object' && value !== null) {
+            return `"${JSON.stringify(value)}"`;
+          }
+          return `"${String(value).replace(/"/g, '""')}"`;
+        });
+        return values.join(',');
+      })
+    ];
     
-    if (options.includeCategories) {
-      headers.push('Category', 'Subcategory');
-    }
-    
-    if (options.includeTags) {
-      headers.push('Tags');
-    }
-    
-    headers.push('Inventory Count', 'Status', 'CreatedAt', 'UpdatedAt');
-    
-    const rows = [headers.join(',')];
-    
-    for (const product of products) {
-      const row: string[] = [
-        product.id,
-        this.escapeCSVField(product.name),
-        this.escapeCSVField(product.description || ''),
-        product.sku
-      ];
-      
-      if (options.includePricing) {
-        row.push(
-          product.price ? product.price.toString() : '',
-          product.compareAtPrice ? product.compareAtPrice.toString() : ''
-        );
-      }
-      
-      if (options.includeCategories) {
-        row.push(
-          product.category || '',
-          product.subcategory || ''
-        );
-      }
-      
-      if (options.includeTags) {
-        row.push(product.tags ? product.tags.join('|') : '');
-      }
-      
-      row.push(
-        product.inventoryCount.toString(),
-        product.status,
-        product.createdAt.toISOString(),
-        product.updatedAt.toISOString()
-      );
-      
-      rows.push(row.join(','));
-    }
-    
-    return rows.join('\n');
+    return csvRows.join('\n');
   }
 
-  private static escapeCSVField(field: string): string {
-    if (field.includes(',') || field.includes('\n') || field.includes('"')) {
-      return `"${field.replace(/"/g, '""')}"`;
-    }
-    return field;
-  }
-
-  private static formatForExport(
-    products: Product[], 
-    options: { includePricing: boolean; includeCategories: boolean; includeTags: boolean }
-  ): any[] {
-    return products.map(product => {
-      const formattedProduct: any = {
-        id: product.id,
-        name: product.name,
-        description: product.description,
-        sku: product.sku,
-        inventoryCount: product.inventoryCount,
-        status: product.status,
-        createdAt: product.createdAt,
-        updatedAt: product.updatedAt
-      };
-      
-      if (options.includePricing) {
-        formattedProduct.price = product.price;
-        formattedProduct.compareAtPrice = product.compareAtPrice;
-      }
-      
-      if (options.includeCategories) {
-        formattedProduct.category = product.category;
-        formattedProduct.subcategory = product.subcategory;
-      }
-      
-      if (options.includeTags) {
-        formattedProduct.tags = product.tags;
-      }
-      
-      return formattedProduct;
+  private toXML(products: Product[]): string {
+    let xml = '<?xml version="1.0" encoding="UTF-8"?>\n<catalog>\n';
+    
+    products.forEach(product => {
+      xml += '  <product>\n';
+      Object.entries(product).forEach(([key, value]) => {
+        if (typeof value === 'object' && value !== null) {
+          xml += `    <${key}>${JSON.stringify(value)}</${key}>\n`;
+        } else {
+          xml += `    <${key}>${value}</${key}>\n`;
+        }
+      });
+      xml += '  </product>\n';
     });
+    
+    xml += '</catalog>';
+    return xml;
   }
 }
+
+export { CatalogExportService };
