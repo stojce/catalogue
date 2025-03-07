@@ -1,6 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { Product } from '../../../types/product';
-import { catalogGenerationService } from '../../../lib/services/catalog-generation.service';
+import { AISearchService } from '../../../lib/services/ai-search.service';
 
 export default async function handler(
   req: NextApiRequest,
@@ -10,43 +10,26 @@ export default async function handler(
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
+  const { query, category, tags, minPrice, maxPrice, page = '1', limit = '20' } = req.query;
+
   try {
-    const {
-      q = '',
-      category,
-      minPrice,
-      maxPrice,
-      tags,
-      sortBy = 'name',
-      sortOrder = 'asc',
-      page = '1',
-      limit = '20',
-    } = req.query;
-
-    // Parse numeric values
-    const pageNum = parseInt(page as string, 10);
-    const limitNum = parseInt(limit as string, 10);
-    const minPriceNum = minPrice ? parseFloat(minPrice as string) : undefined;
-    const maxPriceNum = maxPrice ? parseFloat(maxPrice as string) : undefined;
+    const searchService = new AISearchService();
     
-    // Parse tags array
-    const tagList = Array.isArray(tags) ? tags : [tags];
-    
-    const products = await catalogGenerationService.searchProducts({
-      query: q as string,
-      category: category as string,
-      minPrice: minPriceNum,
-      maxPrice: maxPriceNum,
-      tags: tagList.filter(tag => tag !== undefined) as string[],
-      sortBy: sortBy as keyof Product | 'relevance',
-      sortOrder: sortOrder === 'desc' ? 'desc' : 'asc',
-      page: pageNum,
-      limit: limitNum,
-    });
+    const filters = {
+      query: query ? String(query) : undefined,
+      category: category ? String(category) : undefined,
+      tags: tags ? String(tags).split(',') : [],
+      minPrice: minPrice ? parseFloat(String(minPrice)) : undefined,
+      maxPrice: maxPrice ? parseFloat(String(maxPrice)) : undefined,
+      page: parseInt(String(page), 10),
+      limit: Math.min(parseInt(String(limit), 10), 100), // Max 100 items per request
+    };
 
-    res.status(200).json(products);
+    const result = await searchService.searchProducts(filters);
+    
+    res.status(200).json(result);
   } catch (error) {
-    console.error('Error searching products:', error);
+    console.error('Search API Error:', error);
     res.status(500).json({ error: 'Failed to search products' });
   }
 }
