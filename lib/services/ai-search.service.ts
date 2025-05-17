@@ -1,150 +1,114 @@
-import { Product } from '@/types/product';
-import { productProcessingService } from './product-processing.service';
+import { Product } from '../types/product';
 
-interface AISearchResult {
-  product: Product;
-  score: number;
-  relevance: string[];
+interface AISearchRequest {
+  query: string;
+  filters?: {
+    category?: string;
+    priceRange?: [number, number];
+    tags?: string[];
+  };
+  limit?: number;
 }
 
-interface SearchFilters {
-  category?: string;
-  priceRange?: { min: number; max: number };
-  tags?: string[];
-  brand?: string;
+interface AISearchResponse {
+  products: Product[];
+  relevanceScore: number[];
+  metadata: {
+    queryTokens: string[];
+    searchVectors: number[];
+    processingTime: number;
+  };
 }
 
-class AISearchServiceClass {
-  async searchProducts(
-    query: string,
-    filters: SearchFilters = {},
-    limit: number = 20
-  ): Promise<AISearchResult[]> {
-    // Get all products first
-    let products = await productProcessingService.getAllProducts();
-    
-    // Apply basic filters
-    products = this.applyBasicFilters(products, filters);
-    
-    // Perform semantic matching
-    const matchedProducts = await this.performSemanticMatching(query, products);
-    
-    // Sort by relevance score
-    const sortedResults = matchedProducts
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
-      
-    return sortedResults;
-  }
+export class AISearchService {
+  private static readonly API_ENDPOINT = process.env.AI_SEARCH_API_URL || 'http://localhost:3001/ai/search';
+  private static readonly API_KEY = process.env.AI_SEARCH_API_KEY;
 
-  private applyBasicFilters(products: Product[], filters: SearchFilters): Product[] {
-    return products.filter(product => {
-      if (filters.category && product.category !== filters.category) return false;
-      if (filters.brand && product.brand !== filters.brand) return false;
-      
-      if (filters.priceRange) {
-        const price = parseFloat(product.price as any);
-        if (price < filters.priceRange.min || price > filters.priceRange.max) return false;
+  static async searchProducts(request: AISearchRequest): Promise<AISearchResponse> {
+    const startTime = Date.now();
+    
+    try {
+      if (!this.API_KEY) {
+        throw new Error('AI Search API key is not configured');
       }
-      
-      if (filters.tags && filters.tags.length > 0) {
-        const productTags = product.tags || [];
-        if (!filters.tags.some(tag => productTags.includes(tag))) return false;
+
+      const response = await fetch(this.API_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.API_KEY}`,
+        },
+        body: JSON.stringify({
+          query: request.query,
+          filters: request.filters,
+          limit: request.limit || 20,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(`AI search failed: ${response.status} - ${errorData.message || response.statusText}`);
       }
-      
-      return true;
-    });
-  }
 
-  private async performSemanticMatching(query: string, products: Product[]): Promise<AISearchResult[]> {
-    const results: AISearchResult[] = [];
-    
-    // Simple semantic matching based on keyword analysis
-    for (const product of products) {
-      const score = this.calculateRelevanceScore(query, product);
+      const data: AISearchResponse = await response.json();
       
-      if (score > 0) {
-        results.push({
-          product,
-          score,
-          relevance: this.getRelevanceExplanations(query, product)
-        });
+      // Validate response structure
+      if (!Array.isArray(data.products) || typeof data.relevanceScore !== 'object') {
+        throw new Error('Invalid response format from AI search service');
       }
+
+      return {
+        ...data,
+        metadata: {
+          ...data.metadata,
+          processingTime: Date.now() - startTime,
+        },
+      };
+    } catch (error) {
+      console.error('AI Search Service Error:', {
+        query: request.query,
+        filters: request.filters,
+        timestamp: new Date().toISOString(),
+        error: error instanceof Error ? error.message : String(error),
+      });
+      
+      // Return empty results on error but log for monitoring
+      return {
+        products: [],
+        relevanceScore: [],
+        metadata: {
+          queryTokens: [],
+          searchVectors: [],
+          processingTime: Date.now() - startTime,
+        },
+      };
     }
-    
-    return results;
   }
 
-  private calculateRelevanceScore(query: string, product: Product): number {
-    const lowerQuery = query.toLowerCase();
-    let score = 0;
-    
-    // Title match
-    if (product.title.toLowerCase().includes(lowerQuery)) {
-      score += 40;
-    }
-    
-    // Description match
-    if (product.description?.toLowerCase().includes(lowerQuery)) {
-      score += 30;
-    }
-    
-    // Tags match
-    if (product.tags) {
-      const tagMatches = product.tags.filter(tag => 
-        tag.toLowerCase().includes(lowerQuery)
-      ).length;
-      score += tagMatches * 10;
-    }
-    
-    // Category match
-    if (product.category?.toLowerCase().includes(lowerQuery)) {
-      score += 20;
-    }
-    
-    // Brand match
-    if (product.brand?.toLowerCase().includes(lowerQuery)) {
-      score += 15;
-    }
-    
-    // Additional relevance boosters
-    if (this.isExactWordMatch(lowerQuery, product.title)) {
-      score += 25;
-    }
-    
-    return Math.min(score, 100); // Cap at 100
-  }
+  static async generateSearchRecommendations(userId: string, recentSearches: string[]): Promise<string[]> {
+    try {
+      if (!this.API_KEY) {
+        throw new Error('AI Search API key is not configured');
+      }
 
-  private isExactWordMatch(query: string, text: string): boolean {
-    const words = query.split(' ').filter(word => word.trim() !== '');
-    const textWords = text.toLowerCase().split(/\s+/);
-    
-    return words.some(word => 
-      textWords.some(textWord => textWord.startsWith(word.toLowerCase()))
-    );
-  }
+      const response = await fetch(`${this.API_ENDPOINT}/recommendations`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.API_KEY}`,
+        },
+        body: JSON.stringify({ userId, recentSearches }),
+      });
 
-  private getRelevanceExplanations(query: string, product: Product): string[] {
-    const explanations: string[] = [];
-    
-    if (product.title.toLowerCase().includes(query.toLowerCase())) {
-      explanations.push('Title match');
+      if (!response.ok) {
+        throw new Error(`Recommendations API failed: ${response.status}`);
+      }
+
+      const data = await response.json();
+      return Array.isArray(data.recommendations) ? data.recommendations : [];
+    } catch (error) {
+      console.error('AI Recommendations Service Error:', error);
+      return [];
     }
-    
-    if (product.description?.toLowerCase().includes(query.toLowerCase())) {
-      explanations.push('Description match');
-    }
-    
-    if (product.tags?.some(tag => tag.toLowerCase().includes(query.toLowerCase()))) {
-      explanations.push('Tag match');
-    }
-    
-    if (product.category?.toLowerCase().includes(query.toLowerCase())) {
-      explanations.push('Category match');
-    }
-    
-    return explanations;
   }
 }
-
-export const AISearchService = new AISearchServiceClass();
