@@ -2,33 +2,24 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { Product } from '../../../types/product';
 import { AISearchService } from '../../../lib/services/ai-search.service';
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse<{ products: Product[]; total: number; queryVector?: number[] }>
-) {
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
-    return res.status(405).json({ products: [], total: 0 });
+    return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const { query, filters = {}, limit = 20, offset = 0 } = req.body;
+  const { query, limit = 10 } = req.body;
+
+  if (!query) {
+    return res.status(400).json({ error: 'Query parameter is required' });
+  }
 
   try {
     const aiSearchService = new AISearchService();
+    const results = await aiSearchService.semanticSearch(query, limit);
     
-    // Perform semantic search using AI embeddings
-    const result = await aiSearchService.semanticSearch(query, {
-      filters,
-      limit,
-      offset
-    });
-
-    res.status(200).json(result);
+    res.status(200).json({ products: results });
   } catch (error) {
     console.error('Semantic search error:', error);
-    res.status(500).json({ 
-      products: [], 
-      total: 0,
-      error: error instanceof Error ? error.message : 'Unknown error occurred'
-    });
+    res.status(500).json({ error: 'Failed to perform semantic search' });
   }
 }
