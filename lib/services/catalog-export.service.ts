@@ -1,78 +1,92 @@
-import fs from 'fs/promises';
-import path from 'path';
 import { Product } from '../types/product';
-import { getProducts } from './product-processing.service';
+import { ProductService } from './product-processing.service';
 
 interface ExportOptions {
-  format: 'json' | 'csv' | 'xml';
   category?: string;
+  dateRange?: string[];
 }
 
 class CatalogExportService {
-  async exportAll(format: string): Promise<any> {
-    const products = await getProducts();
-    return this.formatData(products, format);
+  private productService: ProductService;
+
+  constructor() {
+    this.productService = new ProductService();
   }
 
-  async exportByCategory(category: string, format: string): Promise<any> {
-    const products = await getProducts();
-    const filteredProducts = products.filter(
-      product => product.category.toLowerCase() === category.toLowerCase()
-    );
-    
-    return this.formatData(filteredProducts, format);
-  }
-
-  private formatData(products: Product[], format: string): any {
-    switch (format.toLowerCase()) {
-      case 'csv':
-        return this.toCSV(products);
-      case 'xml':
-        return this.toXML(products);
-      case 'json':
-      default:
-        return products;
-    }
-  }
-
-  private toCSV(products: Product[]): string {
-    if (products.length === 0) return '';
-    
-    const headers = Object.keys(products[0]);
-    const csvRows = [
-      headers.join(','),
-      ...products.map(product => {
-        const values = headers.map(header => {
-          const value = product[header as keyof Product];
-          if (typeof value === 'object' && value !== null) {
-            return `"${JSON.stringify(value)}"`;
-          }
-          return `"${String(value).replace(/"/g, '""')}"`;
-        });
-        return values.join(',');
-      })
-    ];
-    
-    return csvRows.join('\n');
-  }
-
-  private toXML(products: Product[]): string {
-    let xml = '<?xml version="1.0" encoding="UTF-8"?>\n<catalog>\n';
-    
-    products.forEach(product => {
-      xml += '  <product>\n';
-      Object.entries(product).forEach(([key, value]) => {
-        if (typeof value === 'object' && value !== null) {
-          xml += `    <${key}>${JSON.stringify(value)}</${key}>\n`;
-        } else {
-          xml += `    <${key}>${value}</${key}>\n`;
-        }
-      });
-      xml += '  </product>\n';
+  async exportCatalogAsJSON(options?: ExportOptions): Promise<Product[]> {
+    const products = await this.productService.getProducts({
+      category: options?.category,
+      limit: -1 // Get all products
     });
     
-    xml += '</catalog>';
-    return xml;
+    // Filter by date range if specified
+    if (options?.dateRange && options.dateRange.length === 2) {
+      const [start, end] = options.dateRange;
+      return products.filter(product => {
+        const createdAt = new Date(product.createdAt || '').getTime();
+        const startDate = new Date(start).getTime();
+        const endDate = new Date(end).getTime();
+        return createdAt >= startDate && createdAt <= endDate;
+      });
+    }
+    
+    return products;
+  }
+
+  async exportCatalogAsCSV(options?: ExportOptions): Promise<string> {
+    const products = await this.exportCatalogAsJSON(options);
+    
+    if (products.length === 0) {
+      return '';
+    }
+
+    // Define CSV headers
+    const headers = [
+      'ID',
+      'Name',
+      'Description',
+      'Category',
+      'Price',
+      'Tags',
+      'Stock Quantity',
+      'Brand',
+      'CreatedAt',
+      'UpdatedAt'
+    ];
+    
+    // Create CSV header row
+    let csv = headers.join(',') + '\n';
+    
+    // Process each product
+    for (const product of products) {
+      const row = [
+        this.escapeCsvField(product.id),
+        this.escapeCsvField(product.name),
+        this.escapeCsvField(product.description),
+        this.escapeCsvField(product.category),
+        product.price.toString(),
+        this.escapeCsvField(product.tags?.join('; ') || ''),
+        product.stockQuantity.toString(),
+        this.escapeCsvField(product.brand || ''),
+        this.escapeCsvField(product.createdAt || ''),
+        this.escapeCsvField(product.updatedAt || '')
+      ];
+      
+      csv += row.join(',') + '\n';
+    }
+    
+    return csv;
+  }
+  
+  private escapeCsvField(field: string): string {
+    if (!field) return '';
+    
+    // If field contains commas, newlines, or quotes, wrap in quotes and escape inner quotes
+    if (field.includes(',') || field.includes('\n') || field.includes('"')) {
+      return `"${field.replace(/"/g, '""')}"`;
+    }
+    
+    return field;
   }
 }
 
