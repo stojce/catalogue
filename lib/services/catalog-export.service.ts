@@ -1,93 +1,123 @@
 import { Product } from '../types/product';
-import { ProductService } from './product-processing.service';
 
-interface ExportOptions {
-  category?: string;
-  dateRange?: string[];
+export interface CatalogExportOptions {
+  format: 'json' | 'csv' | 'xml' | 'pdf';
+  includeImages?: boolean;
+  includePricing?: boolean;
+  includeCategories?: boolean;
 }
 
-class CatalogExportService {
-  private productService: ProductService;
-
-  constructor() {
-    this.productService = new ProductService();
+export class CatalogExportService {
+  async exportProducts(
+    products: Product[], 
+    options: CatalogExportOptions
+  ): Promise<Buffer> {
+    switch (options.format) {
+      case 'json':
+        return this.exportToJson(products, options);
+      case 'csv':
+        return this.exportToCsv(products, options);
+      case 'xml':
+        return this.exportToXml(products, options);
+      case 'pdf':
+        return this.exportToPdf(products, options);
+      default:
+        throw new Error(`Unsupported export format: ${options.format}`);
+    }
   }
 
-  async exportCatalogAsJSON(options?: ExportOptions): Promise<Product[]> {
-    const products = await this.productService.getProducts({
-      category: options?.category,
-      limit: -1 // Get all products
+  private async exportToJson(
+    products: Product[], 
+    options: CatalogExportOptions
+  ): Promise<Buffer> {
+    const filteredProducts = this.filterProductFields(products, options);
+    const jsonContent = JSON.stringify(filteredProducts, null, 2);
+    return Buffer.from(jsonContent);
+  }
+
+  private async exportToCsv(
+    products: Product[], 
+    options: CatalogExportOptions
+  ): Promise<Buffer> {
+    if (products.length === 0) {
+      return Buffer.from('');
+    }
+
+    const filteredProducts = this.filterProductFields(products, options);
+    const headers = Object.keys(filteredProducts[0]).join(',');
+    const rows = filteredProducts.map(product => 
+      Object.values(product).map(field => `
+${field}`.replace(/\n/g, '').replace(/,/g, ';')).join(',')
+    ).join('\n');
+
+    const csvContent = `${headers}\n${rows}`;
+    return Buffer.from(csvContent);
+  }
+
+  private async exportToXml(
+    products: Product[], 
+    options: CatalogExportOptions
+  ): Promise<Buffer> {
+    const filteredProducts = this.filterProductFields(products, options);
+    let xmlContent = '<?xml version="1.0" encoding="UTF-8"?>\n<catalog>\n';
+    
+    filteredProducts.forEach(product => {
+      xmlContent += '  <product>\n';
+      Object.entries(product).forEach(([key, value]) => {
+        xmlContent += `    <${key}>${this.escapeXml(String(value))}</${key}>\n`;
+      });
+      xmlContent += '  </product>\n';
     });
     
-    // Filter by date range if specified
-    if (options?.dateRange && options.dateRange.length === 2) {
-      const [start, end] = options.dateRange;
-      return products.filter(product => {
-        const createdAt = new Date(product.createdAt || '').getTime();
-        const startDate = new Date(start).getTime();
-        const endDate = new Date(end).getTime();
-        return createdAt >= startDate && createdAt <= endDate;
-      });
-    }
-    
-    return products;
+    xmlContent += '</catalog>';
+    return Buffer.from(xmlContent);
   }
 
-  async exportCatalogAsCSV(options?: ExportOptions): Promise<string> {
-    const products = await this.exportCatalogAsJSON(options);
-    
-    if (products.length === 0) {
-      return '';
-    }
+  private async exportToPdf(
+    products: Product[], 
+    options: CatalogExportOptions
+  ): Promise<Buffer> {
+    // Placeholder for PDF generation - would use a library like pdf-lib
+    // In a real implementation, this would generate actual PDF content
+    const filteredProducts = this.filterProductFields(products, options);
+    const pdfContent = `Catalog Export - ${filteredProducts.length} products`;
+    return Buffer.from(pdfContent);
+  }
 
-    // Define CSV headers
-    const headers = [
-      'ID',
-      'Name',
-      'Description',
-      'Category',
-      'Price',
-      'Tags',
-      'Stock Quantity',
-      'Brand',
-      'CreatedAt',
-      'UpdatedAt'
-    ];
-    
-    // Create CSV header row
-    let csv = headers.join(',') + '\n';
-    
-    // Process each product
-    for (const product of products) {
-      const row = [
-        this.escapeCsvField(product.id),
-        this.escapeCsvField(product.name),
-        this.escapeCsvField(product.description),
-        this.escapeCsvField(product.category),
-        product.price.toString(),
-        this.escapeCsvField(product.tags?.join('; ') || ''),
-        product.stockQuantity.toString(),
-        this.escapeCsvField(product.brand || ''),
-        this.escapeCsvField(product.createdAt || ''),
-        this.escapeCsvField(product.updatedAt || '')
-      ];
+  private filterProductFields(
+    products: Product[], 
+    options: CatalogExportOptions
+  ): Partial<Product>[] {
+    return products.map(product => {
+      const filteredProduct: Partial<Product> = {};
       
-      csv += row.join(',') + '\n';
-    }
-    
-    return csv;
+      Object.entries(product).forEach(([key, value]) => {
+        if (this.shouldIncludeField(key, options)) {
+          (filteredProduct as any)[key] = value;
+        }
+      });
+      
+      return filteredProduct;
+    });
   }
-  
-  private escapeCsvField(field: string): string {
-    if (!field) return '';
-    
-    // If field contains commas, newlines, or quotes, wrap in quotes and escape inner quotes
-    if (field.includes(',') || field.includes('\n') || field.includes('"')) {
-      return `"${field.replace(/"/g, '""')}"`;
-    }
-    
-    return field;
+
+  private shouldIncludeField(key: string, options: CatalogExportOptions): boolean {
+    if (key === 'image' && !options.includeImages) return false;
+    if ((key === 'price' || key === 'compareAtPrice') && !options.includePricing) return false;
+    if (key === 'categories' && !options.includeCategories) return false;
+    return true;
+  }
+
+  private escapeXml(unsafe: string): string {
+    return unsafe.replace(/[<>&'\"]/g, (c) => {
+      switch (c) {
+        case '<': return '&lt;';
+        case '>': return '&gt;';
+        case '&': return '&amp;';
+        case '\"': return '&quot;';
+        case "'": return '&apos;';
+        default: return c;
+      }
+    });
   }
 }
-
-export { CatalogExportService };
