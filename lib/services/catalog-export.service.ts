@@ -1,123 +1,117 @@
 import { Product } from '../types/product';
 
 export interface CatalogExportOptions {
-  format: 'json' | 'csv' | 'xml' | 'pdf';
-  includeImages?: boolean;
+  format: 'csv' | 'json' | 'excel';
   includePricing?: boolean;
   includeCategories?: boolean;
+  includeMetadata?: boolean;
 }
 
 export class CatalogExportService {
-  async exportProducts(
-    products: Product[], 
-    options: CatalogExportOptions
-  ): Promise<Buffer> {
+  static async exportCatalog(
+    products: Product[],
+    options: CatalogExportOptions = { format: 'json' }
+  ): Promise<string> {
     switch (options.format) {
-      case 'json':
-        return this.exportToJson(products, options);
       case 'csv':
-        return this.exportToCsv(products, options);
-      case 'xml':
-        return this.exportToXml(products, options);
-      case 'pdf':
-        return this.exportToPdf(products, options);
+        return this.toCSV(products, options);
+      case 'json':
+        return this.toJSON(products, options);
+      case 'excel':
+        // Excel export requires additional dependencies
+        throw new Error('Excel export not yet implemented');
       default:
-        throw new Error(`Unsupported export format: ${options.format}`);
+        throw new Error(`Unsupported format: ${options.format}`);
     }
   }
 
-  private async exportToJson(
-    products: Product[], 
-    options: CatalogExportOptions
-  ): Promise<Buffer> {
-    const filteredProducts = this.filterProductFields(products, options);
-    const jsonContent = JSON.stringify(filteredProducts, null, 2);
-    return Buffer.from(jsonContent);
-  }
+  private static toJSON(products: Product[], options: CatalogExportOptions): string {
+    const processedProducts = products.map(product => {
+      const result: any = {
+        id: product.id,
+        name: product.name,
+        description: product.description,
+        price: product.price,
+        stockQuantity: product.stockQuantity,
+      };
 
-  private async exportToCsv(
-    products: Product[], 
-    options: CatalogExportOptions
-  ): Promise<Buffer> {
-    if (products.length === 0) {
-      return Buffer.from('');
-    }
-
-    const filteredProducts = this.filterProductFields(products, options);
-    const headers = Object.keys(filteredProducts[0]).join(',');
-    const rows = filteredProducts.map(product => 
-      Object.values(product).map(field => `
-${field}`.replace(/\n/g, '').replace(/,/g, ';')).join(',')
-    ).join('\n');
-
-    const csvContent = `${headers}\n${rows}`;
-    return Buffer.from(csvContent);
-  }
-
-  private async exportToXml(
-    products: Product[], 
-    options: CatalogExportOptions
-  ): Promise<Buffer> {
-    const filteredProducts = this.filterProductFields(products, options);
-    let xmlContent = '<?xml version="1.0" encoding="UTF-8"?>\n<catalog>\n';
-    
-    filteredProducts.forEach(product => {
-      xmlContent += '  <product>\n';
-      Object.entries(product).forEach(([key, value]) => {
-        xmlContent += `    <${key}>${this.escapeXml(String(value))}</${key}>\n`;
-      });
-      xmlContent += '  </product>\n';
-    });
-    
-    xmlContent += '</catalog>';
-    return Buffer.from(xmlContent);
-  }
-
-  private async exportToPdf(
-    products: Product[], 
-    options: CatalogExportOptions
-  ): Promise<Buffer> {
-    // Placeholder for PDF generation - would use a library like pdf-lib
-    // In a real implementation, this would generate actual PDF content
-    const filteredProducts = this.filterProductFields(products, options);
-    const pdfContent = `Catalog Export - ${filteredProducts.length} products`;
-    return Buffer.from(pdfContent);
-  }
-
-  private filterProductFields(
-    products: Product[], 
-    options: CatalogExportOptions
-  ): Partial<Product>[] {
-    return products.map(product => {
-      const filteredProduct: Partial<Product> = {};
-      
-      Object.entries(product).forEach(([key, value]) => {
-        if (this.shouldIncludeField(key, options)) {
-          (filteredProduct as any)[key] = value;
-        }
-      });
-      
-      return filteredProduct;
-    });
-  }
-
-  private shouldIncludeField(key: string, options: CatalogExportOptions): boolean {
-    if (key === 'image' && !options.includeImages) return false;
-    if ((key === 'price' || key === 'compareAtPrice') && !options.includePricing) return false;
-    if (key === 'categories' && !options.includeCategories) return false;
-    return true;
-  }
-
-  private escapeXml(unsafe: string): string {
-    return unsafe.replace(/[<>&'\"]/g, (c) => {
-      switch (c) {
-        case '<': return '&lt;';
-        case '>': return '&gt;';
-        case '&': return '&amp;';
-        case '\"': return '&quot;';
-        case "'": return '&apos;';
-        default: return c;
+      if (options.includeCategories) {
+        result.categories = product.categories;
+        result.tags = product.tags;
       }
+
+      if (options.includePricing) {
+        result.pricingHistory = product.pricingHistory;
+        result.optimizedPrice = product.optimizedPrice;
+      }
+
+      if (options.includeMetadata) {
+        result.createdAt = product.createdAt;
+        result.updatedAt = product.updatedAt;
+        result.metadata = product.metadata;
+      }
+
+      return result;
     });
+
+    return JSON.stringify(processedProducts, null, 2);
+  }
+
+  private static toCSV(products: Product[], options: CatalogExportOptions): string {
+    if (products.length === 0) {
+      return '';
+    }
+
+    const headers = ['id', 'name', 'description', 'price', 'stockQuantity'];
+    
+    if (options.includeCategories) {
+      headers.push('categories', 'tags');
+    }
+
+    if (options.includePricing) {
+      headers.push('pricingHistory', 'optimizedPrice');
+    }
+
+    if (options.includeMetadata) {
+      headers.push('createdAt', 'updatedAt', 'metadata');
+    }
+
+    const rows = [headers.join(',')];
+
+    products.forEach(product => {
+      const row: string[] = [
+        product.id.toString(),
+        `"${product.name}"`,
+        `"${product.description}"`,
+        product.price.toString(),
+        product.stockQuantity.toString(),
+      ];
+
+      if (options.includeCategories) {
+        row.push(
+          `"${product.categories?.join(';') || ''}"`,
+          `"${product.tags?.join(';') || ''}"`
+        );
+      }
+
+      if (options.includePricing) {
+        row.push(
+          `"${JSON.stringify(product.pricingHistory || [])}"`,
+          product.optimizedPrice?.toString() || ''
+        );
+      }
+
+      if (options.includeMetadata) {
+        row.push(
+          product.createdAt?.toISOString() || '',
+          product.updatedAt?.toISOString() || '',
+          `"${JSON.stringify(product.metadata || {})}"`
+        );
+      }
+
+      rows.push(row.join(','));
+    });
+
+    return rows.join('\n');
   }
 }

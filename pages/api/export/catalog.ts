@@ -1,65 +1,63 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { CatalogExportService } from '../../../lib/services/catalog-export.service';
-import { getProducts } from '../../api/products';
+import { Product } from '../../../types/product';
 
-const catalogExportService = new CatalogExportService();
+// This would typically come from a database or external API
+const getProducts = async (): Promise<Product[]> => {
+  // Simulated product fetch - in real implementation this would query the database
+  return [];
+};
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  if (req.method !== 'POST') {
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
   try {
-    const { format, filters, options } = req.body;
-    
-    // Get all products based on filters
-    const products = await getProducts(filters);
-    
-    if (!products || products.length === 0) {
-      return res.status(404).json({ error: 'No products found to export' });
+    const { format = 'json', includePricing, includeCategories, includeMetadata } = req.query;
+
+    const validFormats = ['csv', 'json', 'excel'];
+    if (!validFormats.includes(format as string)) {
+      return res.status(400).json({ error: 'Invalid format. Supported formats: csv, json, excel' });
     }
 
-    // Validate format
-    const supportedFormats = ['json', 'csv', 'xml', 'pdf'] as const;
-    if (!supportedFormats.includes(format)) {
-      return res.status(400).json({ error: 'Invalid export format' });
-    }
+    const products = await getProducts();
 
-    // Export the catalog
-    const buffer = await catalogExportService.exportProducts(products, {
-      format,
-      includeImages: options?.includeImages ?? true,
-      includePricing: options?.includePricing ?? true,
-      includeCategories: options?.includeCategories ?? true,
-    });
+    const options = {
+      format: format as 'csv' | 'json' | 'excel',
+      includePricing: includePricing === 'true',
+      includeCategories: includeCategories === 'true',
+      includeMetadata: includeMetadata === 'true',
+    };
 
-    // Set appropriate content type and disposition
-    let contentType = 'application/octet-stream';
-    let fileName = `catalog.${format}`;
+    const exportedData = await CatalogExportService.exportCatalog(products, options);
+
+    // Set appropriate content type and disposition header
+    let contentType: string;
+    let filename: string;
     
     switch (format) {
-      case 'json':
-        contentType = 'application/json';
-        break;
       case 'csv':
         contentType = 'text/csv';
+        filename = 'catalog.csv';
         break;
-      case 'xml':
-        contentType = 'application/xml';
+      case 'json':
+        contentType = 'application/json';
+        filename = 'catalog.json';
         break;
-      case 'pdf':
-        contentType = 'application/pdf';
+      case 'excel':
+        contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        filename = 'catalog.xlsx';
         break;
+      default:
+        contentType = 'application/json';
+        filename = 'catalog.json';
     }
 
     res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', `attachment; filename=${fileName}`);
-    res.setHeader('Content-Length', buffer.length);
+    res.setHeader('Content-Disposition', `attachment; filename=${filename}`);
     
-    res.send(buffer);
+    res.send(exportedData);
   } catch (error) {
     console.error('Catalog export error:', error);
     res.status(500).json({ error: 'Failed to export catalog' });
