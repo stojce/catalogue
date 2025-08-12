@@ -1,27 +1,36 @@
 import { Product } from '../types/product';
 
-export interface AISearchQuery {
-  query: string;
-  filters?: {
-    category?: string;
-    priceRange?: [number, number];
-    tags?: string[];
-  };
-  limit?: number;
+export interface AISearchResult {
+  products: Product[];
+  relevanceScore: number;
 }
 
 export class AISearchService {
-  async search(query: AISearchQuery): Promise<Product[]> {
-    // Validate query parameter
-    if (!query.query || typeof query.query !== 'string' || query.query.trim() === '') {
-      throw new Error('Search query cannot be empty');
+  async searchProducts(query: string): Promise<AISearchResult[]> {
+    // Guard against empty queries
+    if (!query || query.trim().length === 0) {
+      return [];
     }
     
-    // Simulate AI-powered search logic
-    console.log(`Searching for: ${query.query}`);
-    
-    // This would typically connect to an AI search endpoint
-    // For now we'll return mock results
-    return [];
+    // In a real implementation, this would connect to an AI model
+    // For now we're simulating the search behavior
+    try {
+      // Normalize the query
+      const normalizedQuery = query.toLowerCase().trim();
+      
+      // Simulated search - in reality this would call an external AI service
+      const mockResults: AISearchResult[] = [
+        {
+          products: [],
+          relevanceScore: 0
+        }
+      ];
+      
+      // Return results here
+      return mockResults;
+    } catch (error) {
+      console.error('Error performing AI search:', error);
+      throw new Error(`AI search failed: ${error.message}`);
+    }
   }
 }
