@@ -15,15 +15,30 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(400).json({ error: 'Query parameter is required' });
     }
     
-    const searchResults = await aiSearchService.search({
+    // Validate the query to prevent XSS and other attacks
+    const isValidQuery = await aiSearchService.validateQuery(query);
+    if (!isValidQuery) {
+      return res.status(400).json({ error: 'Invalid query provided' });
+    }
+
+    const result = await aiSearchService.search({
       query,
       filters,
-      limit: limit || 20
+      limit,
     });
-    
-    res.status(200).json(searchResults);
+
+    res.status(200).json(result);
   } catch (error) {
-    console.error('AI Search Error:', error);
+    console.error('AI Search API error:', error);
+    
+    if (error instanceof Error) {
+      if (error.message.includes('Rate limit')) {
+        return res.status(429).json({ error: error.message });
+      }
+      
+      return res.status(500).json({ error: error.message });
+    }
+    
     res.status(500).json({ error: 'Internal server error during AI search' });
   }
 }
