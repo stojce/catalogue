@@ -1,94 +1,80 @@
 import { Product } from '../types/product';
 
-interface AISearchRequest {
-  query: string;
-  filters?: {
-    category?: string;
-    priceRange?: [number, number];
-    tags?: string[];
-  };
-  limit?: number;
-}
-
-interface AISearchResponse {
+export interface AISearchResult {
   products: Product[];
-  semanticScore: number;
-  relatedQueries: string[];
+  relevanceScore: number;
 }
 
 export class AISearchService {
-  private readonly apiUrl: string;
-  private readonly apiKey: string;
-  private readonly defaultLimit = 20;
+  private static readonly SIMILARITY_THRESHOLD = 0.1;
 
-  constructor() {
-    if (!process.env.AI_SEARCH_API_URL) {
-      throw new Error('AI_SEARCH_API_URL environment variable is required');
+  async search(query: string, allProducts: Product[]): Promise<AISearchResult[]> {
+    if (!query.trim() || !allProducts.length) {
+      return [];
     }
-    if (!process.env.AI_SEARCH_API_KEY) {
-      throw new Error('AI_SEARCH_API_KEY environment variable is required');
-    }
-    
-    this.apiUrl = process.env.AI_SEARCH_API_URL;
-    this.apiKey = process.env.AI_SEARCH_API_KEY;
-  }
 
-  async search(request: AISearchRequest): Promise<AISearchResponse> {
-    const startTime = Date.now();
+    const queryVector = await this.generateEmbedding(query.toLowerCase());
     
-    try {
-      const response = await fetch(`${this.apiUrl}/search`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify({
-          query: request.query,
-          filters: request.filters || {},
-          limit: request.limit || this.defaultLimit,
-        }),
-      });
-
-      if (!response.ok) {
-        console.error(`AI Search API error: ${response.status} - ${response.statusText}`);
+    const results = allProducts
+      .map(product => {
+        const productText = `${product.title} ${product.description} ${product.tags?.join(' ')}`.toLowerCase();
+        const productVector = this.generateEmbeddingSync(productText);
+        const similarity = this.cosineSimilarity(queryVector, productVector);
         
-        if (response.status >= 500) {
-          throw new Error('Search service temporarily unavailable');
-        } else if (response.status === 429) {
-          throw new Error('Rate limit exceeded, please try again later');
-        } else {
-          throw new Error(`Search failed: ${response.statusText}`);
-        }
-      }
+        return {
+          product,
+          similarity
+        };
+      })
+      .filter(item => item.similarity >= AISearchService.SIMILARITY_THRESHOLD)
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, 20);
 
-      const data: AISearchResponse = await response.json();
-      
-      console.log(`AI search completed in ${Date.now() - startTime}ms for query: ${request.query}`);
-      
-      return {
-        products: data.products || [],
-        semanticScore: data.semanticScore || 0,
-        relatedQueries: data.relatedQueries || [],
-      };
-    } catch (error) {
-      console.error('AISearchService.search error:', error);
-      
-      if (error instanceof TypeError && error.message.includes('fetch')) {
-        throw new Error('Network error occurred while searching');
-      }
-      
-      throw error;
-    }
+    return results.map(item => ({
+      products: [item.product],
+      relevanceScore: item.similarity
+    }));
   }
 
-  async validateQuery(query: string): Promise<boolean> {
-    if (!query || query.trim().length < 2) {
-      return false;
-    }
+  private async generateEmbedding(text: string): Promise<number[]> {
+    // Simulated embedding generation
+    const encoder = new TextEncoder();
+    const encoded = encoder.encode(text);
+    const hash = Array.from(encoded).map(b => b / 255);
     
-    // Basic validation for potentially malicious input
-    const dangerousPatterns = [/javascript:/i, /data:/i, /vbscript:/i, /<script/i];
-    return !dangerousPatterns.some(pattern => pattern.test(query));
+    // Pad or truncate to fixed size
+    return hash.slice(0, 64).concat(new Array(64 - hash.length).fill(0));
+  }
+
+  private generateEmbeddingSync(text: string): number[] {
+    // Synchronous version for internal use
+    const encoder = new TextEncoder();
+    const encoded = encoder.encode(text);
+    const hash = Array.from(encoded).map(b => b / 255);
+    
+    // Pad or truncate to fixed size
+    return hash.slice(0, 64).concat(new Array(64 - hash.length).fill(0));
+  }
+
+  private cosineSimilarity(vecA: number[], vecB: number[]): number {
+    if (vecA.length !== vecB.length) {
+      throw new Error('Vectors must have the same length');
+    }
+
+    let dotProduct = 0;
+    let normA = 0;
+    let normB = 0;
+
+    for (let i = 0; i < vecA.length; i++) {
+      dotProduct += vecA[i] * vecB[i];
+      normA += Math.pow(vecA[i], 2);
+      normB += Math.pow(vecB[i], 2);
+    }
+
+    if (normA === 0 || normB === 0) {
+      return 0;
+    }
+
+    return dotProduct / (Math.sqrt(normA) * Math.sqrt(normB));
   }
 }
