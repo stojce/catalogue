@@ -2,116 +2,115 @@ import { Product } from '../types/product';
 
 export interface CatalogExportOptions {
   format: 'csv' | 'json' | 'excel';
+  includeImages?: boolean;
   includePricing?: boolean;
   includeCategories?: boolean;
-  includeMetadata?: boolean;
 }
 
 export class CatalogExportService {
   static async exportCatalog(
     products: Product[],
-    options: CatalogExportOptions = { format: 'json' }
+    options: CatalogExportOptions
   ): Promise<string> {
     switch (options.format) {
       case 'csv':
-        return this.toCSV(products, options);
+        return this.exportToCSV(products, options);
       case 'json':
-        return this.toJSON(products, options);
+        return this.exportToJSON(products, options);
       case 'excel':
-        // Excel export requires additional dependencies
         throw new Error('Excel export not yet implemented');
       default:
-        throw new Error(`Unsupported format: ${options.format}`);
+        throw new Error(`Unsupported export format: ${options.format}`);
     }
   }
 
-  private static toJSON(products: Product[], options: CatalogExportOptions): string {
-    const processedProducts = products.map(product => {
-      const result: any = {
+  private static exportToCSV(
+    products: Product[],
+    options: CatalogExportOptions
+  ): string {
+    const headers = ['ID', 'Name', 'Description'];
+    
+    if (options.includePricing) {
+      headers.push('Price', 'Compare At Price');
+    }
+    
+    if (options.includeCategories) {
+      headers.push('Category', 'Tags');
+    }
+    
+    if (options.includeImages) {
+      headers.push('Image URL');
+    }
+
+    const rows = [headers.join(',')];
+
+    for (const product of products) {
+      const row: string[] = [
+        product.id.toString(),
+        this.escapeCsvField(product.name),
+        this.escapeCsvField(product.description || ''),
+      ];
+
+      if (options.includePricing) {
+        row.push(
+          product.price.toString(),
+          product.compareAtPrice?.toString() || ''
+        );
+      }
+
+      if (options.includeCategories) {
+        row.push(
+          product.category || '',
+          product.tags?.join('|') || ''
+        );
+      }
+
+      if (options.includeImages) {
+        row.push(product.imageUrl || '');
+      }
+
+      rows.push(row.join(','));
+    }
+
+    return rows.join('\n');
+  }
+
+  private static exportToJSON(
+    products: Product[],
+    options: CatalogExportOptions
+  ): string {
+    // Apply filters based on options
+    const filteredProducts = products.map(product => {
+      const result: Partial<Product> = {
         id: product.id,
         name: product.name,
         description: product.description,
-        price: product.price,
-        stockQuantity: product.stockQuantity,
       };
 
+      if (options.includePricing) {
+        result.price = product.price;
+        result.compareAtPrice = product.compareAtPrice;
+      }
+
       if (options.includeCategories) {
-        result.categories = product.categories;
+        result.category = product.category;
         result.tags = product.tags;
       }
 
-      if (options.includePricing) {
-        result.pricingHistory = product.pricingHistory;
-        result.optimizedPrice = product.optimizedPrice;
-      }
-
-      if (options.includeMetadata) {
-        result.createdAt = product.createdAt;
-        result.updatedAt = product.updatedAt;
-        result.metadata = product.metadata;
+      if (options.includeImages) {
+        result.imageUrl = product.imageUrl;
       }
 
       return result;
     });
 
-    return JSON.stringify(processedProducts, null, 2);
+    return JSON.stringify(filteredProducts, null, 2);
   }
 
-  private static toCSV(products: Product[], options: CatalogExportOptions): string {
-    if (products.length === 0) {
-      return '';
+  private static escapeCsvField(field: string): string {
+    if (field.includes(',') || field.includes('\n') || field.includes('"')) {
+      return `"${field.replace(/"/g, '""')}"`;
     }
-
-    const headers = ['id', 'name', 'description', 'price', 'stockQuantity'];
-    
-    if (options.includeCategories) {
-      headers.push('categories', 'tags');
-    }
-
-    if (options.includePricing) {
-      headers.push('pricingHistory', 'optimizedPrice');
-    }
-
-    if (options.includeMetadata) {
-      headers.push('createdAt', 'updatedAt', 'metadata');
-    }
-
-    const rows = [headers.join(',')];
-
-    products.forEach(product => {
-      const row: string[] = [
-        product.id.toString(),
-        `"${product.name}"`,
-        `"${product.description}"`,
-        product.price.toString(),
-        product.stockQuantity.toString(),
-      ];
-
-      if (options.includeCategories) {
-        row.push(
-          `"${product.categories?.join(';') || ''}"`,
-          `"${product.tags?.join(';') || ''}"`
-        );
-      }
-
-      if (options.includePricing) {
-        row.push(
-          `"${JSON.stringify(product.pricingHistory || [])}"`,
-          product.optimizedPrice?.toString() || ''
-        );
-      }
-
-      if (options.includeMetadata) {
-        row.push(
-          product.createdAt?.toISOString() || '',
-          product.updatedAt?.toISOString() || '',
-          `"${JSON.stringify(product.metadata || {})}"`
-        );
-      }
-
-      rows.push(row.join(','));
-    });
-
-    return rows.join('\n');
+    return field;
   }
 }

@@ -1,42 +1,56 @@
-import { NextApiRequest, NextApiResponse } from 'next';
+import type { NextApiRequest, NextApiResponse } from 'next';
 import { CatalogExportService } from '../../../lib/services/catalog-export.service';
-import { Product } from '../../../types/product';
+import { ProductService } from '../../../lib/services/product-processing.service';
 
-// This would typically come from a database or external API
-const getProducts = async (): Promise<Product[]> => {
-  // Simulated product fetch - in real implementation this would query the database
-  return [];
-};
-
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  if (req.method !== 'GET') {
+export default async function handler(
+  req: NextApiRequest,
+  res: NextApiResponse
+) {
+  if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
   try {
-    const { format = 'json', includePricing, includeCategories, includeMetadata } = req.query;
+    const { format, filters, options } = req.body;
 
-    const validFormats = ['csv', 'json', 'excel'];
-    if (!validFormats.includes(format as string)) {
-      return res.status(400).json({ error: 'Invalid format. Supported formats: csv, json, excel' });
+    // Get all products or apply filters
+    let products = await ProductService.getAllProducts();
+    
+    if (filters) {
+      if (filters.category) {
+        products = products.filter(p => p.category === filters.category);
+      }
+      if (filters.tag) {
+        products = products.filter(p => 
+          p.tags && p.tags.includes(filters.tag)
+        );
+      }
+      if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
+        products = products.filter(p => {
+          const price = p.price;
+          if (filters.minPrice !== undefined && price < filters.minPrice) return false;
+          if (filters.maxPrice !== undefined && price > filters.maxPrice) return false;
+          return true;
+        });
+      }
     }
 
-    const products = await getProducts();
-
-    const options = {
-      format: format as 'csv' | 'json' | 'excel',
-      includePricing: includePricing === 'true',
-      includeCategories: includeCategories === 'true',
-      includeMetadata: includeMetadata === 'true',
+    const exportOptions = {
+      format: format || 'json',
+      includeImages: options?.includeImages || false,
+      includePricing: options?.includePricing || true,
+      includeCategories: options?.includeCategories || true,
     };
 
-    const exportedData = await CatalogExportService.exportCatalog(products, options);
+    const exportedData = await CatalogExportService.exportCatalog(
+      products,
+      exportOptions
+    );
 
-    // Set appropriate content type and disposition header
-    let contentType: string;
-    let filename: string;
+    let contentType;
+    let filename;
     
-    switch (format) {
+    switch (exportOptions.format) {
       case 'csv':
         contentType = 'text/csv';
         filename = 'catalog.csv';
@@ -45,17 +59,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         contentType = 'application/json';
         filename = 'catalog.json';
         break;
-      case 'excel':
-        contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-        filename = 'catalog.xlsx';
-        break;
       default:
-        contentType = 'application/json';
-        filename = 'catalog.json';
+        contentType = 'application/octet-stream';
+        filename = 'catalog.dat';
     }
 
     res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', `attachment; filename=${filename}`);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     
     res.send(exportedData);
   } catch (error) {
