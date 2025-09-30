@@ -1,51 +1,51 @@
-// lib/services/vector-search.service.ts
 import { Product } from '../types/product';
 
 interface VectorSearchResult {
-  id: string;
-  score: number;
   product: Product;
+  similarityScore: number;
 }
 
 export class VectorSearchService {
-  private static instance: VectorSearchService;
-  private embeddings: Map<string, number[]> = new Map();
+  private readonly embeddingDimension = 256;
   
-  private constructor() {}
-  
-  public static getInstance(): VectorSearchService {
-    if (!VectorSearchService.instance) {
-      VectorSearchService.instance = new VectorSearchService();
+  async searchByEmbedding(queryEmbedding: number[], products: Product[]): Promise<VectorSearchResult[]> {
+    if (queryEmbedding.length !== this.embeddingDimension) {
+      throw new Error(`Invalid embedding dimension. Expected ${this.embeddingDimension}, got ${queryEmbedding.length}`);
     }
-    return VectorSearchService.instance;
+    
+    if (!products || products.length === 0) {
+      return [];
+    }
+    
+    try {
+      const results: VectorSearchResult[] = [];
+      
+      for (const product of products) {
+        // Check if product has embeddings before calculating similarity
+        if (!product.metadata?.embeddings || !Array.isArray(product.metadata.embeddings)) {
+          continue;
+        }
+        
+        const similarity = this.cosineSimilarity(queryEmbedding, product.metadata.embeddings);
+        
+        if (similarity > 0.3) { // Threshold to filter low-similarity results
+          results.push({
+            product,
+            similarityScore: similarity
+          });
+        }
+      }
+      
+      return results.sort((a, b) => b.similarityScore - a.similarityScore);
+    } catch (error) {
+      console.error('Vector search failed:', error);
+      throw new Error('Vector search failed: ' + error.message);
+    }
   }
   
-  async generateEmbedding(text: string): Promise<number[]> {
-    // In a real implementation, this would call an embedding API
-    // For now, we'll simulate with a simple hash-based approach
-    const encoder = new TextEncoder();
-    const buffer = encoder.encode(text.toLowerCase());
-    
-    const embedding: number[] = [];
-    let hash = 0;
-    
-    for (let i = 0; i < buffer.length; i++) {
-      const charCode = buffer[i];
-      hash = ((hash << 5) - hash) + charCode;
-      hash |= 0; // Convert to 32-bit integer
-    }
-    
-    // Create a 16-dimensional embedding based on the hash
-    for (let i = 0; i < 16; i++) {
-      embedding.push(Math.sin(hash * (i + 1)));
-    }
-    
-    return embedding;
-  }
-  
-  calculateCosineSimilarity(vecA: number[], vecB: number[]): number {
+  private cosineSimilarity(vecA: number[], vecB: number[]): number {
     if (vecA.length !== vecB.length) {
-      throw new Error('Vectors must have the same length');
+      throw new Error(`Cannot calculate similarity between vectors of different dimensions (${vecA.length} vs ${vecB.length})`);
     }
     
     let dotProduct = 0;
@@ -54,52 +54,14 @@ export class VectorSearchService {
     
     for (let i = 0; i < vecA.length; i++) {
       dotProduct += vecA[i] * vecB[i];
-      magnitudeA += vecA[i] * vecA[i];
-      magnitudeB += vecB[i] * vecB[i];
+      magnitudeA += Math.pow(vecA[i], 2);
+      magnitudeB += Math.pow(vecB[i], 2);
     }
-    
-    magnitudeA = Math.sqrt(magnitudeA);
-    magnitudeB = Math.sqrt(magnitudeB);
     
     if (magnitudeA === 0 || magnitudeB === 0) {
-      return 0;
+      return 0; // If one of the vectors is zero vector, similarity is 0
     }
     
-    return dotProduct / (magnitudeA * magnitudeB);
-  }
-  
-  async indexProduct(product: Product): Promise<void> {
-    const text = `${product.title} ${product.description} ${product.tags?.join(' ') || ''}`;
-    const embedding = await this.generateEmbedding(text);
-    this.embeddings.set(product.id, embedding);
-  }
-  
-  async search(query: string, products: Product[], topK: number = 5): Promise<VectorSearchResult[]> {
-    const queryEmbedding = await this.generateEmbedding(query);
-    
-    const results: VectorSearchResult[] = [];
-    
-    for (const product of products) {
-      const productEmbedding = this.embeddings.get(product.id);
-      if (productEmbedding) {
-        const similarity = this.calculateCosineSimilarity(queryEmbedding, productEmbedding);
-        results.push({
-          id: product.id,
-          score: similarity,
-          product
-        });
-      }
-    }
-    
-    // Sort by similarity score descending
-    results.sort((a, b) => b.score - a.score);
-    
-    return results.slice(0, topK);
-  }
-  
-  async initializeFromProducts(products: Product[]): Promise<void> {
-    for (const product of products) {
-      await this.indexProduct(product);
-    }
+    return dotProduct / (Math.sqrt(magnitudeA) * Math.sqrt(magnitudeB));
   }
 }
