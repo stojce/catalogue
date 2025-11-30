@@ -1,91 +1,116 @@
 import { Product } from '@/types/product';
 
-export interface CatalogValidationResult {
+export interface Catalog {
+  products: Product[];
+  schemaVersion?: string;
+}
+
+export interface ValidationError {
+  field: string;
+  message: string;
+  productId?: string;
+}
+
+export interface ValidationResult {
   isValid: boolean;
-  errors: string[];
-  warnings: string[];
+  errors: ValidationError[];
+  warnings: ValidationError[];
 }
 
 export class CatalogValidationService {
-  static validateProduct(product: Product): CatalogValidationResult {
-    const errors: string[] = [];
-    const warnings: string[] = [];
+  private static readonly MAX_NAME_LENGTH = 255;
+  private static readonly MIN_PRICE = 0.01;
+  private static readonly REQUIRED_FIELDS = ['id', 'name', 'price'];
 
-    // Required fields validation
-    if (!product.id || product.id.trim() === '') {
-      errors.push('Product ID is required');
-    }
+  static validateCatalog(catalog: Catalog): ValidationResult {
+    const errors: ValidationError[] = [];
+    const warnings: ValidationError[] = [];
 
-    if (!product.name || product.name.trim() === '') {
-      errors.push('Product name is required');
-    }
-
-    if (!product.description || product.description.trim() === '') {
-      errors.push('Product description is required');
-    }
-
-    if (typeof product.price !== 'number' || product.price < 0) {
-      errors.push('Product price must be a positive number');
-    }
-
-    if (!Array.isArray(product.categories) || product.categories.length === 0) {
-      errors.push('Product must have at least one category');
-    }
-
-    // Optional field validations
-    if (product.images && !Array.isArray(product.images)) {
-      errors.push('Product images must be an array');
-    }
-
-    if (product.tags && !Array.isArray(product.tags)) {
-      errors.push('Product tags must be an array');
-    }
-
-    if (product.metadata && typeof product.metadata !== 'object') {
-      errors.push('Product metadata must be an object');
-    }
-
-    // Warnings for potentially problematic values
-    if (product.price > 999999) {
-      warnings.push(`High price value detected for ${product.name}`);
-    }
-
-    if (product.description.length > 2000) {
-      warnings.push(`Long description for ${product.name} (${product.description.length} chars)`);
-    }
-
-    return {
-      isValid: errors.length === 0,
-      errors,
-      warnings,
-    };
-  }
-
-  static validateCatalog(products: Product[]): CatalogValidationResult {
-    const allErrors: string[] = [];
-    const allWarnings: string[] = [];
-    let isValid = true;
-
-    products.forEach((product, index) => {
-      const result = this.validateProduct(product);
-      
-      result.errors.forEach(error => {
-        allErrors.push(`Product ${index + 1} (${product.name || 'unnamed'}): ${error}`);
+    if (!catalog.products || !Array.isArray(catalog.products)) {
+      errors.push({
+        field: 'products',
+        message: 'Catalog must contain a products array'
       });
-      
-      result.warnings.forEach(warning => {
-        allWarnings.push(`Product ${index + 1} (${product.name || 'unnamed'}): ${warning}`);
+      return { isValid: false, errors, warnings };
+    }
+
+    catalog.products.forEach((product, index) => {
+      // Check required fields
+      this.REQUIRED_FIELDS.forEach(field => {
+        if (!(field in product)) {
+          errors.push({
+            field,
+            message: `Product at index ${index} is missing required field: ${field}`,
+            productId: product.id
+          });
+        }
       });
 
-      if (!result.isValid) {
-        isValid = false;
+      // Validate name length
+      if (typeof product.name === 'string') {
+        if (product.name.length === 0) {
+          errors.push({
+            field: 'name',
+            message: 'Product name cannot be empty',
+            productId: product.id
+          });
+        } else if (product.name.length > this.MAX_NAME_LENGTH) {
+          errors.push({
+            field: 'name',
+            message: `Product name exceeds maximum length of ${this.MAX_NAME_LENGTH} characters`,
+            productId: product.id
+          });
+        }
+      }
+
+      // Validate price
+      if (typeof product.price === 'number') {
+        if (product.price < this.MIN_PRICE) {
+          errors.push({
+            field: 'price',
+            message: `Product price must be at least $${this.MIN_PRICE}`,
+            productId: product.id
+          });
+        }
+      } else {
+        errors.push({
+          field: 'price',
+          message: 'Product price must be a number',
+          productId: product.id
+        });
+      }
+
+      // Validate inventory
+      if (typeof product.inventory === 'number' && product.inventory < 0) {
+        errors.push({
+          field: 'inventory',
+          message: 'Product inventory cannot be negative',
+          productId: product.id
+        });
+      }
+
+      // Warn on potential issues
+      if (product.tags && Array.isArray(product.tags) && product.tags.length === 0) {
+        warnings.push({
+          field: 'tags',
+          message: 'Product has no tags - consider adding for better searchability',
+          productId: product.id
+        });
+      }
+
+      if (product.images && Array.isArray(product.images) && product.images.length === 0) {
+        warnings.push({
+          field: 'images',
+          message: 'Product has no images - consider adding for better user experience',
+          productId: product.id
+        });
       }
     });
 
     return {
-      isValid,
-      errors: allErrors,
-      warnings: allWarnings,
+      isValid: errors.length === 0,
+      errors,
+      warnings
     };
   }
 }
