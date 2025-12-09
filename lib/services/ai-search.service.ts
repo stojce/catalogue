@@ -1,49 +1,60 @@
 import { Product } from '../types/product';
 
-export interface AISearchQuery {
+export interface AISearchResult {
+  products: Product[];
   query: string;
-  filters?: Record<string, any>;
-  limit?: number;
+  confidence: number;
 }
 
 export class AISearchService {
-  async search(query: AISearchQuery): Promise<Product[]> {
-    // Validate input parameters
-    if (!query || !query.query || typeof query.query !== 'string') {
-      return [];
+  private static readonly MAX_RESULTS = 20;
+  private static readonly MIN_CONFIDENCE = 0.1;
+
+  static async search(query: string): Promise<AISearchResult> {
+    if (!query || query.trim().length === 0) {
+      return {
+        products: [],
+        query: '',
+        confidence: 0
+      };
     }
-    
-    const trimmedQuery = query.query.trim();
-    if (trimmedQuery.length === 0) {
-      return [];
-    }
-    
+
     try {
-      // In a real implementation, this would call the AI search API
-      // For now we're simulating with a mock response
-      console.log('Performing AI search with query:', trimmedQuery);
+      // Simulate AI processing - in real implementation this would call
+      // an actual AI model or service
+      const processedQuery = query.toLowerCase().trim();
       
-      // Mock response - in production this would come from an actual AI search endpoint
-      const mockResults: Product[] = [
-        {
-          id: '1',
-          name: 'Mock Product',
-          description: 'This is a mock product result',
-          price: 29.99,
-          category: 'Electronics',
-          tags: ['mock', 'test'],
-          stockQuantity: 10,
-          images: [],
-          metadata: {},
-          createdAt: new Date(),
-          updatedAt: new Date()
-        }
-      ];
+      // Mock implementation - in reality this would connect to
+      // a vector database or AI service
+      const results = await this.getMockSearchResults(processedQuery);
       
-      return mockResults;
+      // Filter out any undefined results and limit to max results
+      const filteredProducts = (results.products || [])
+        .filter(product => product !== undefined)
+        .slice(0, this.MAX_RESULTS);
+
+      return {
+        products: filteredProducts,
+        query: processedQuery,
+        confidence: results.confidence >= this.MIN_CONFIDENCE ? results.confidence : 0
+      };
     } catch (error) {
-      console.error('Error performing AI search:', error);
-      return [];
+      console.error('Error in AI search:', error);
+      return {
+        products: [],
+        query,
+        confidence: 0
+      };
     }
+  }
+
+  private static async getMockSearchResults(query: string): Promise<AISearchResult> {
+    // This is a mock implementation - in production this would be replaced
+    // with actual AI service integration
+    return {
+      products: [],
+      query,
+      confidence: 0.8
+    };
   }
 }
