@@ -1,44 +1,53 @@
-import { NextApiRequest, NextApiResponse } from 'next';
+import type { NextApiRequest, NextApiResponse } from 'next';
 import { AISearchService } from '../../../lib/services/ai-search.service';
+import { Product } from '../../../types/product';
 
 const aiSearchService = new AISearchService();
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  if (req.method !== 'POST') {
+export default async function handler(
+  req: NextApiRequest,
+  res: NextApiResponse<Product[] | { error: string }>
+) {
+  if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
   try {
-    const { query, filters, limit } = req.body;
+    const { q, limit, minConfidence } = req.query;
     
-    if (!query) {
-      return res.status(400).json({ error: 'Query parameter is required' });
+    // Extract query string and ensure it's a string
+    const queryString = typeof q === 'string' ? q : '';
+    
+    // Parse optional parameters
+    const parsedLimit = limit ? parseInt(limit as string, 10) : undefined;
+    const parsedMinConfidence = minConfidence ? parseFloat(minConfidence as string) : undefined;
+    
+    // Validate parameters
+    if (parsedLimit && isNaN(parsedLimit)) {
+      return res.status(400).json({ error: 'Invalid limit parameter' });
     }
     
-    // Validate the query to prevent XSS and other attacks
-    const isValidQuery = await aiSearchService.validateQuery(query);
-    if (!isValidQuery) {
-      return res.status(400).json({ error: 'Invalid query provided' });
+    if (parsedMinConfidence && isNaN(parsedMinConfidence)) {
+      return res.status(400).json({ error: 'Invalid minConfidence parameter' });
     }
-
-    const result = await aiSearchService.search({
-      query,
-      filters,
-      limit,
-    });
-
-    res.status(200).json(result);
-  } catch (error) {
-    console.error('AI Search API error:', error);
     
-    if (error instanceof Error) {
-      if (error.message.includes('Rate limit')) {
-        return res.status(429).json({ error: error.message });
+    const options = {
+      limit: parsedLimit,
+      minConfidence: parsedMinConfidence,
+    };
+    
+    // Filter out undefined values
+    Object.keys(options).forEach(key => {
+      if (options[key as keyof typeof options] === undefined) {
+        delete options[key as keyof typeof options];
       }
-      
-      return res.status(500).json({ error: error.message });
-    }
+    });
     
+    const results = await aiSearchService.searchProducts(queryString, options);
+    
+    res.status(200).json(results);
+  } catch (error) {
+    console.error('AI Search API Error:', error);
     res.status(500).json({ error: 'Internal server error during AI search' });
   }
 }
