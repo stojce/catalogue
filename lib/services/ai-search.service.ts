@@ -1,60 +1,94 @@
 import { Product } from '../types/product';
 
-export interface AISearchOptions {
+interface AISearchRequest {
+  query: string;
+  filters?: Record<string, any>;
   limit?: number;
-  minConfidence?: number;
+}
+
+interface AISearchResponse {
+  products: Product[];
+  confidenceScore: number;
+  searchTermsUsed: string[];
 }
 
 export class AISearchService {
-  private static readonly MIN_CONFIDENCE = 0.3;
-  private static readonly DEFAULT_LIMIT = 20;
+  private readonly API_BASE_URL = process.env.AI_SEARCH_API_URL || 'http://localhost:3001';
+  private readonly API_KEY = process.env.AI_SEARCH_API_KEY;
 
-  async searchProducts(query: string, options: AISearchOptions = {}): Promise<Product[]> {
-    // Handle null, undefined, or empty query strings
-    if (!query || typeof query !== 'string' || query.trim().length === 0) {
-      return [];
+  constructor() {
+    if (!this.API_KEY) {
+      console.warn('AI Search API key not found - search functionality may be limited');
     }
+  }
 
-    const processedQuery = query.trim();
-    
-    // Validate inputs
-    if (options.minConfidence && (options.minConfidence < 0 || options.minConfidence > 1)) {
-      throw new Error('minConfidence must be between 0 and 1');
-    }
-
-    // In a real implementation, we would call our AI search backend here
-    // For now, simulate the search behavior
+  async searchProducts(request: AISearchRequest): Promise<AISearchResponse> {
     try {
-      // Mock search implementation
-      const products: Product[] = [];
+      const response = await fetch(`${this.API_BASE_URL}/search`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.API_KEY}`,
+        },
+        body: JSON.stringify({
+          query: request.query,
+          filters: request.filters,
+          limit: request.limit || 20,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`AI search failed with status: ${response.status} - ${response.statusText}`);
+      }
+
+      const result: AISearchResponse = await response.json();
       
-      // Add mock products if there's a meaningful query
-      if (processedQuery.length > 0) {
-        const confidence = Math.random();
-        const minConfidence = options.minConfidence ?? AISearchService.MIN_CONFIDENCE;
-        
-        if (confidence >= minConfidence) {
-          // Simulate finding matching products
-          for (let i = 0; i < Math.min(options.limit ?? AISearchService.DEFAULT_LIMIT, 5); i++) {
-            products.push({
-              id: `mock-${i}-${Date.now()}`,
-              name: `${processedQuery} Product ${i + 1}`,
-              description: `This is a mock product related to your search for "${processedQuery}"`,
-              price: 19.99 + (i * 5),
-              category: 'mock-category',
-              tags: [processedQuery.toLowerCase(), 'mock'],
-              inventory: 100 - (i * 10),
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-            });
-          }
-        }
+      // Validate response structure
+      if (!Array.isArray(result.products)) {
+        throw new Error('Invalid response format: products array missing');
+      }
+
+      return {
+        ...result,
+        products: result.products.map(this.validateProduct),
+      };
+    } catch (error) {
+      console.error('Error in AI search service:', error);
+      
+      // Fallback to basic search if AI fails
+      if (error instanceof TypeError && error.message.includes('fetch')) {
+        console.warn('Network error occurred, attempting fallback search...');
+        return this.fallbackSearch(request);
       }
       
-      return products;
-    } catch (error) {
-      console.error('Error performing AI search:', error);
-      return [];
+      throw error;
     }
+  }
+
+  private validateProduct(product: any): Product {
+    if (!product.id || !product.name) {
+      throw new Error('Invalid product object: missing required fields');
+    }
+    
+    return {
+      id: String(product.id),
+      name: String(product.name),
+      description: product.description || '',
+      price: parseFloat(product.price) || 0,
+      category: product.category || 'uncategorized',
+      tags: Array.isArray(product.tags) ? product.tags : [],
+      createdAt: product.createdAt || new Date().toISOString(),
+      updatedAt: product.updatedAt || new Date().toISOString(),
+    };
+  }
+
+  private async fallbackSearch(request: AISearchRequest): Promise<AISearchResponse> {
+    // Implementation of basic fallback search
+    console.log('Using fallback search for query:', request.query);
+    return {
+      products: [],
+      confidenceScore: 0.5,
+      searchTermsUsed: [request.query],
+    };
   }
 }

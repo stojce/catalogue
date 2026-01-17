@@ -4,50 +4,49 @@ import { Product } from '../../../types/product';
 
 const aiSearchService = new AISearchService();
 
+interface RequestBody {
+  query: string;
+  filters?: Record<string, any>;
+  limit?: number;
+}
+
+interface APIResponse {
+  products: Product[];
+  confidenceScore: number;
+  searchTermsUsed: string[];
+  timestamp: string;
+}
+
 export default async function handler(
   req: NextApiRequest,
-  res: NextApiResponse<Product[] | { error: string }>
+  res: NextApiResponse<APIResponse | { error: string }>
 ) {
-  if (req.method !== 'GET') {
+  if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
   try {
-    const { q, limit, minConfidence } = req.query;
-    
-    // Extract query string and ensure it's a string
-    const queryString = typeof q === 'string' ? q : '';
-    
-    // Parse optional parameters
-    const parsedLimit = limit ? parseInt(limit as string, 10) : undefined;
-    const parsedMinConfidence = minConfidence ? parseFloat(minConfidence as string) : undefined;
-    
-    // Validate parameters
-    if (parsedLimit && isNaN(parsedLimit)) {
-      return res.status(400).json({ error: 'Invalid limit parameter' });
+    const { query, filters, limit }: RequestBody = req.body;
+
+    if (!query || typeof query !== 'string') {
+      return res.status(400).json({ error: 'Query is required and must be a string' });
     }
-    
-    if (parsedMinConfidence && isNaN(parsedMinConfidence)) {
-      return res.status(400).json({ error: 'Invalid minConfidence parameter' });
-    }
-    
-    const options = {
-      limit: parsedLimit,
-      minConfidence: parsedMinConfidence,
-    };
-    
-    // Filter out undefined values
-    Object.keys(options).forEach(key => {
-      if (options[key as keyof typeof options] === undefined) {
-        delete options[key as keyof typeof options];
-      }
+
+    const result = await aiSearchService.searchProducts({
+      query,
+      filters,
+      limit: limit ? Math.min(limit, 100) : 20, // Cap at 100 results
     });
-    
-    const results = await aiSearchService.searchProducts(queryString, options);
-    
-    res.status(200).json(results);
-  } catch (error) {
+
+    res.status(200).json({
+      ...result,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error: any) {
     console.error('AI Search API Error:', error);
-    res.status(500).json({ error: 'Internal server error during AI search' });
+    res.status(500).json({ 
+      error: 'Internal server error during AI search',
+      ...(process.env.NODE_ENV === 'development' && { details: error.message })
+    });
   }
 }
