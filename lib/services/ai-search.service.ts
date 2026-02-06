@@ -1,28 +1,28 @@
 import { Product } from '../types/product';
 
-interface AISearchRequest {
-  query: string;
-  filters?: Record<string, any>;
-  limit?: number;
-}
-
-interface AISearchResponse {
+interface AISearchResult {
   products: Product[];
   confidenceScore: number;
-  searchTermsUsed: string[];
+  searchTerms: string[];
 }
 
 export class AISearchService {
-  private readonly API_BASE_URL = process.env.AI_SEARCH_API_URL || 'http://localhost:3001';
-  private readonly API_KEY = process.env.AI_SEARCH_API_KEY;
+  private readonly API_BASE_URL: string;
+  private readonly API_KEY: string;
 
   constructor() {
-    if (!this.API_KEY) {
-      console.warn('AI Search API key not found - search functionality may be limited');
+    if (!process.env.AI_SEARCH_API_URL) {
+      throw new Error('AI_SEARCH_API_URL environment variable is required');
     }
+    if (!process.env.AI_SEARCH_API_KEY) {
+      throw new Error('AI_SEARCH_API_KEY environment variable is required');
+    }
+    
+    this.API_BASE_URL = process.env.AI_SEARCH_API_URL;
+    this.API_KEY = process.env.AI_SEARCH_API_KEY;
   }
 
-  async searchProducts(request: AISearchRequest): Promise<AISearchResponse> {
+  async search(query: string, filters?: Record<string, any>): Promise<AISearchResult> {
     try {
       const response = await fetch(`${this.API_BASE_URL}/search`, {
         method: 'POST',
@@ -30,65 +30,60 @@ export class AISearchService {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${this.API_KEY}`,
         },
-        body: JSON.stringify({
-          query: request.query,
-          filters: request.filters,
-          limit: request.limit || 20,
-        }),
+        body: JSON.stringify({ query, filters }),
       });
 
       if (!response.ok) {
-        throw new Error(`AI search failed with status: ${response.status} - ${response.statusText}`);
+        const errorMessage = `AI Search API error: ${response.status} - ${response.statusText}`;
+        console.error(errorMessage);
+        throw new Error(errorMessage);
       }
 
-      const result: AISearchResponse = await response.json();
+      const result = await response.json();
       
-      // Validate response structure
-      if (!Array.isArray(result.products)) {
-        throw new Error('Invalid response format: products array missing');
+      // Validate the response structure
+      if (!result.products || !Array.isArray(result.products)) {
+        throw new Error('Invalid response format from AI search API');
       }
 
       return {
-        ...result,
-        products: result.products.map(this.validateProduct),
+        products: result.products,
+        confidenceScore: result.confidenceScore || 0,
+        searchTerms: result.searchTerms || [],
       };
     } catch (error) {
-      console.error('Error in AI search service:', error);
-      
-      // Fallback to basic search if AI fails
-      if (error instanceof TypeError && error.message.includes('fetch')) {
-        console.warn('Network error occurred, attempting fallback search...');
-        return this.fallbackSearch(request);
-      }
-      
+      console.error('Error in AI search:', error);
       throw error;
     }
   }
 
-  private validateProduct(product: any): Product {
-    if (!product.id || !product.name) {
-      throw new Error('Invalid product object: missing required fields');
-    }
-    
-    return {
-      id: String(product.id),
-      name: String(product.name),
-      description: product.description || '',
-      price: parseFloat(product.price) || 0,
-      category: product.category || 'uncategorized',
-      tags: Array.isArray(product.tags) ? product.tags : [],
-      createdAt: product.createdAt || new Date().toISOString(),
-      updatedAt: product.updatedAt || new Date().toISOString(),
-    };
-  }
+  async generateSearchQuery(userInput: string): Promise<string[]> {
+    try {
+      const response = await fetch(`${this.API_BASE_URL}/generate-query`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.API_KEY}`,
+        },
+        body: JSON.stringify({ userInput }),
+      });
 
-  private async fallbackSearch(request: AISearchRequest): Promise<AISearchResponse> {
-    // Implementation of basic fallback search
-    console.log('Using fallback search for query:', request.query);
-    return {
-      products: [],
-      confidenceScore: 0.5,
-      searchTermsUsed: [request.query],
-    };
+      if (!response.ok) {
+        const errorMessage = `AI Query Generation API error: ${response.status} - ${response.statusText}`;
+        console.error(errorMessage);
+        throw new Error(errorMessage);
+      }
+
+      const result = await response.json();
+      
+      if (!Array.isArray(result.querySuggestions)) {
+        throw new Error('Invalid response format from AI query generation API');
+      }
+
+      return result.querySuggestions;
+    } catch (error) {
+      console.error('Error generating search query:', error);
+      throw error;
+    }
   }
 }
