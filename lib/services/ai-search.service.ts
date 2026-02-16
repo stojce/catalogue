@@ -1,89 +1,65 @@
 import { Product } from '../types/product';
 
-interface AISearchResult {
+export interface AISearchResult {
   products: Product[];
-  confidenceScore: number;
+  relevanceScore: number;
   searchTerms: string[];
 }
 
 export class AISearchService {
-  private readonly API_BASE_URL: string;
-  private readonly API_KEY: string;
-
-  constructor() {
-    if (!process.env.AI_SEARCH_API_URL) {
-      throw new Error('AI_SEARCH_API_URL environment variable is required');
+  async searchProducts(query: string): Promise<AISearchResult> {
+    if (!query.trim()) {
+      return {
+        products: [],
+        relevanceScore: 0,
+        searchTerms: []
+      };
     }
-    if (!process.env.AI_SEARCH_API_KEY) {
-      throw new Error('AI_SEARCH_API_KEY environment variable is required');
+
+    // Simulate AI search logic
+    const searchTerms = this.extractSearchTerms(query);
+    
+    // Mock implementation - in real scenario would call external AI service
+    const mockResults: Product[] = await this.fetchMockProducts(searchTerms);
+    
+    return {
+      products: mockResults || [],
+      relevanceScore: this.calculateRelevanceScore(query, mockResults),
+      searchTerms
+    };
+  }
+
+  private extractSearchTerms(query: string): string[] {
+    return query.toLowerCase().split(/\s+/).filter(term => term.length > 2);
+  }
+
+  private async fetchMockProducts(searchTerms: string[]): Promise<Product[]> {
+    // In a real implementation, this would fetch from database or API
+    return [];
+  }
+
+  private calculateRelevanceScore(query: string, products: Product[] | null): number {
+    if (!products || products.length === 0) {
+      return 0;
     }
     
-    this.API_BASE_URL = process.env.AI_SEARCH_API_URL;
-    this.API_KEY = process.env.AI_SEARCH_API_KEY;
-  }
-
-  async search(query: string, filters?: Record<string, any>): Promise<AISearchResult> {
-    try {
-      const response = await fetch(`${this.API_BASE_URL}/search`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${this.API_KEY}`,
-        },
-        body: JSON.stringify({ query, filters }),
-      });
-
-      if (!response.ok) {
-        const errorMessage = `AI Search API error: ${response.status} - ${response.statusText}`;
-        console.error(errorMessage);
-        throw new Error(errorMessage);
+    const normalizedQuery = query.toLowerCase();
+    let totalScore = 0;
+    
+    for (const product of products) {
+      let score = 0;
+      if (product.name.toLowerCase().includes(normalizedQuery)) {
+        score += 0.4;
       }
-
-      const result = await response.json();
-      
-      // Validate the response structure
-      if (!result.products || !Array.isArray(result.products)) {
-        throw new Error('Invalid response format from AI search API');
+      if (product.description?.toLowerCase().includes(normalizedQuery)) {
+        score += 0.3;
       }
-
-      return {
-        products: result.products,
-        confidenceScore: result.confidenceScore || 0,
-        searchTerms: result.searchTerms || [],
-      };
-    } catch (error) {
-      console.error('Error in AI search:', error);
-      throw error;
+      if (product.tags?.some(tag => tag.toLowerCase().includes(normalizedQuery))) {
+        score += 0.3;
+      }
+      totalScore += score;
     }
-  }
-
-  async generateSearchQuery(userInput: string): Promise<string[]> {
-    try {
-      const response = await fetch(`${this.API_BASE_URL}/generate-query`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${this.API_KEY}`,
-        },
-        body: JSON.stringify({ userInput }),
-      });
-
-      if (!response.ok) {
-        const errorMessage = `AI Query Generation API error: ${response.status} - ${response.statusText}`;
-        console.error(errorMessage);
-        throw new Error(errorMessage);
-      }
-
-      const result = await response.json();
-      
-      if (!Array.isArray(result.querySuggestions)) {
-        throw new Error('Invalid response format from AI query generation API');
-      }
-
-      return result.querySuggestions;
-    } catch (error) {
-      console.error('Error generating search query:', error);
-      throw error;
-    }
+    
+    return Math.min(1, totalScore / products.length);
   }
 }

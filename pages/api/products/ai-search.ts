@@ -2,51 +2,38 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { AISearchService } from '../../../lib/services/ai-search.service';
 import { Product } from '../../../types/product';
 
-const aiSearchService = new AISearchService();
-
-interface RequestBody {
-  query: string;
-  filters?: Record<string, any>;
-  limit?: number;
-}
-
-interface APIResponse {
+interface AISearchResponse {
   products: Product[];
-  confidenceScore: number;
-  searchTermsUsed: string[];
-  timestamp: string;
+  relevanceScore: number;
+  searchTerms: string[];
+  count: number;
 }
+
+const aiSearchService = new AISearchService();
 
 export default async function handler(
   req: NextApiRequest,
-  res: NextApiResponse<APIResponse | { error: string }>
+  res: NextApiResponse<AISearchResponse | { error: string }>
 ) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' });
-  }
-
   try {
-    const { query, filters, limit }: RequestBody = req.body;
-
-    if (!query || typeof query !== 'string') {
-      return res.status(400).json({ error: 'Query is required and must be a string' });
+    if (req.method !== 'GET') {
+      return res.status(405).json({ error: 'Method not allowed' });
     }
 
-    const result = await aiSearchService.searchProducts({
-      query,
-      filters,
-      limit: limit ? Math.min(limit, 100) : 20, // Cap at 100 results
-    });
+    const { q } = req.query;
+    
+    if (!q || typeof q !== 'string') {
+      return res.status(400).json({ error: 'Search query is required' });
+    }
 
-    res.status(200).json({
+    const result = await aiSearchService.searchProducts(q);
+    
+    return res.status(200).json({
       ...result,
-      timestamp: new Date().toISOString(),
+      count: result.products.length
     });
-  } catch (error: any) {
-    console.error('AI Search API Error:', error);
-    res.status(500).json({ 
-      error: 'Internal server error during AI search',
-      ...(process.env.NODE_ENV === 'development' && { details: error.message })
-    });
+  } catch (error) {
+    console.error('AI Search Error:', error);
+    return res.status(500).json({ error: 'Internal server error during AI search' });
   }
 }
