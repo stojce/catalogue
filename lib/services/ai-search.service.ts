@@ -2,64 +2,58 @@ import { Product } from '../types/product';
 
 export interface AISearchResult {
   products: Product[];
-  relevanceScore: number;
-  searchTerms: string[];
+  query: string;
+  confidence: number;
 }
 
 export class AISearchService {
-  async searchProducts(query: string): Promise<AISearchResult> {
-    if (!query.trim()) {
+  private static readonly API_ENDPOINT = process.env.AI_SEARCH_API_URL || 'http://localhost:8000';
+  
+  static async searchProducts(query: string): Promise<AISearchResult> {
+    try {
+      const response = await fetch(`${this.API_ENDPOINT}/search`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${process.env.AI_SEARCH_API_KEY}`,
+        },
+        body: JSON.stringify({ query }),
+      });
+      
+      if (!response.ok) {
+        throw new Error(`AI search failed: ${response.status} ${response.statusText}`);
+      }
+      
+      const data = await response.json();
+      
+      // Ensure products array exists and handle potential undefined values
+      const products = Array.isArray(data.products) ? data.products : [];
+      
+      return {
+        products: products.map((product: any) => ({
+          id: product.id || '',
+          name: product.name || '',
+          description: product.description || '',
+          price: parseFloat(product.price) || 0,
+          category: product.category || '',
+          tags: Array.isArray(product.tags) ? product.tags : [],
+          inventoryCount: parseInt(product.inventoryCount) || 0,
+          createdAt: new Date(product.createdAt || new Date()),
+          updatedAt: new Date(product.updatedAt || new Date()),
+          aiGenerated: product.aiGenerated || false,
+        })),
+        query: data.query || query,
+        confidence: parseFloat(data.confidence) || 0,
+      };
+    } catch (error) {
+      console.error('Error in AI search:', error);
+      
+      // Return a default result when there's an error
       return {
         products: [],
-        relevanceScore: 0,
-        searchTerms: []
+        query,
+        confidence: 0,
       };
     }
-
-    // Simulate AI search logic
-    const searchTerms = this.extractSearchTerms(query);
-    
-    // Mock implementation - in real scenario would call external AI service
-    const mockResults: Product[] = await this.fetchMockProducts(searchTerms);
-    
-    return {
-      products: mockResults || [],
-      relevanceScore: this.calculateRelevanceScore(query, mockResults),
-      searchTerms
-    };
-  }
-
-  private extractSearchTerms(query: string): string[] {
-    return query.toLowerCase().split(/\s+/).filter(term => term.length > 2);
-  }
-
-  private async fetchMockProducts(searchTerms: string[]): Promise<Product[]> {
-    // In a real implementation, this would fetch from database or API
-    return [];
-  }
-
-  private calculateRelevanceScore(query: string, products: Product[] | null): number {
-    if (!products || products.length === 0) {
-      return 0;
-    }
-    
-    const normalizedQuery = query.toLowerCase();
-    let totalScore = 0;
-    
-    for (const product of products) {
-      let score = 0;
-      if (product.name.toLowerCase().includes(normalizedQuery)) {
-        score += 0.4;
-      }
-      if (product.description?.toLowerCase().includes(normalizedQuery)) {
-        score += 0.3;
-      }
-      if (product.tags?.some(tag => tag.toLowerCase().includes(normalizedQuery))) {
-        score += 0.3;
-      }
-      totalScore += score;
-    }
-    
-    return Math.min(1, totalScore / products.length);
   }
 }
