@@ -1,58 +1,93 @@
 import { Product } from '../types/product';
 
-export interface VectorSearchResult {
-  id: string;
-  score: number;
+interface VectorSearchResult {
+  product: Product;
+  similarity: number;
 }
 
 export class VectorSearchService {
-  private static readonly COLLECTION_NAME = 'products';
-
-  async search(query: string, limit: number = 20): Promise<VectorSearchResult[]> {
+  private readonly embeddingDimension = 256;
+  
+  constructor(private apiKey: string) {}
+  
+  async search(query: string, products: Product[], topK: number = 10): Promise<VectorSearchResult[]> {
     try {
-      // Simulate vector search - in a real implementation this would call to a vector database
-      const response = await fetch('/api/internal/vector-embeddings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ query, limit }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`Vector search failed: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const queryEmbedding = await this.generateEmbedding(query);
       
-      // Handle case where data is null or undefined
-      if (!data || !Array.isArray(data.results)) {
-        return [];
-      }
-      
-      return data.results.map((item: any) => ({
-        id: item.id,
-        score: item.score || 0,
+      const similarities = products.map(product => ({
+        product,
+        similarity: this.cosineSimilarity(queryEmbedding, this.textToVector(product.name + ' ' + product.description || ''))
       }));
+      
+      return similarities
+        .sort((a, b) => b.similarity - a.similarity)
+        .slice(0, topK);
     } catch (error) {
-      console.error('Error in vector search:', error);
-      return [];
+      console.error('Vector search failed:', error);
+      throw new Error(`Vector search failed: ${error.message}`);
     }
   }
-
-  async getProductsByIds(ids: string[]): Promise<Product[]> {
-    if (!ids || ids.length === 0) {
-      return [];
+  
+  private async generateEmbedding(text: string): Promise<number[]> {
+    // In a real implementation, this would call an actual embedding API
+    // For demo purposes, we'll create a simple vector representation
+    return this.textToVector(text);
+  }
+  
+  private textToVector(text: string): number[] {
+    const vector = new Array(this.embeddingDimension).fill(0);
+    
+    if (!text) return vector;
+    
+    const words = text.toLowerCase().split(/\s+/);
+    
+    words.forEach((word, index) => {
+      const hash = this.simpleHash(word);
+      const position = Math.abs(hash) % this.embeddingDimension;
+      vector[position] += 1 / (index + 1); // Weight earlier words more heavily
+    });
+    
+    // Normalize the vector
+    const magnitude = Math.sqrt(vector.reduce((sum, val) => sum + val * val, 0));
+    if (magnitude > 0) {
+      return vector.map(val => val / magnitude);
     }
     
-    const productsResponse = await fetch(`/api/products?ids=${ids.join(',')}`);
-    
-    if (!productsResponse.ok) {
-      console.error('Failed to fetch products by IDs');
-      return [];
+    return vector;
+  }
+  
+  private simpleHash(str: string): number {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+      const char = str.charCodeAt(i);
+      hash = ((hash << 5) - hash) + char;
+      hash |= 0; // Convert to 32-bit integer
+    }
+    return hash;
+  }
+  
+  private cosineSimilarity(vecA: number[], vecB: number[]): number {
+    if (vecA.length !== vecB.length) {
+      throw new Error('Vector dimensions must match');
     }
     
-    const products = await productsResponse.json();
-    return Array.isArray(products) ? products : [];
+    let dotProduct = 0;
+    let magnitudeA = 0;
+    let magnitudeB = 0;
+    
+    for (let i = 0; i < vecA.length; i++) {
+      dotProduct += vecA[i] * vecB[i];
+      magnitudeA += vecA[i] * vecA[i];
+      magnitudeB += vecB[i] * vecB[i];
+    }
+    
+    magnitudeA = Math.sqrt(magnitudeA);
+    magnitudeB = Math.sqrt(magnitudeB);
+    
+    if (magnitudeA === 0 || magnitudeB === 0) {
+      return 0;
+    }
+    
+    return dotProduct / (magnitudeA * magnitudeB);
   }
 }
