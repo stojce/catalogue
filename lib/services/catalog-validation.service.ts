@@ -1,116 +1,109 @@
-import { Product } from '@/types/product';
+import { Product } from '../types/product';
 
-export interface Catalog {
-  products: Product[];
-  schemaVersion?: string;
-}
-
-export interface ValidationError {
-  field: string;
-  message: string;
-  productId?: string;
-}
-
-export interface ValidationResult {
+interface ValidationResult {
   isValid: boolean;
-  errors: ValidationError[];
-  warnings: ValidationError[];
+  errors: string[];
+  warnings: string[];
 }
 
 export class CatalogValidationService {
-  private static readonly MAX_NAME_LENGTH = 255;
-  private static readonly MIN_PRICE = 0.01;
-  private static readonly REQUIRED_FIELDS = ['id', 'name', 'price'];
-
-  static validateCatalog(catalog: Catalog): ValidationResult {
-    const errors: ValidationError[] = [];
-    const warnings: ValidationError[] = [];
-
-    if (!catalog.products || !Array.isArray(catalog.products)) {
-      errors.push({
-        field: 'products',
-        message: 'Catalog must contain a products array'
-      });
-      return { isValid: false, errors, warnings };
+  static validateProducts(products: Product[]): ValidationResult {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    
+    if (!Array.isArray(products)) {
+      return {
+        isValid: false,
+        errors: ['Products must be an array'],
+        warnings: []
+      };
     }
-
-    catalog.products.forEach((product, index) => {
-      // Check required fields
-      this.REQUIRED_FIELDS.forEach(field => {
-        if (!(field in product)) {
-          errors.push({
-            field,
-            message: `Product at index ${index} is missing required field: ${field}`,
-            productId: product.id
-          });
-        }
-      });
-
-      // Validate name length
-      if (typeof product.name === 'string') {
-        if (product.name.length === 0) {
-          errors.push({
-            field: 'name',
-            message: 'Product name cannot be empty',
-            productId: product.id
-          });
-        } else if (product.name.length > this.MAX_NAME_LENGTH) {
-          errors.push({
-            field: 'name',
-            message: `Product name exceeds maximum length of ${this.MAX_NAME_LENGTH} characters`,
-            productId: product.id
-          });
-        }
+    
+    if (products.length === 0) {
+      return {
+        isValid: false,
+        errors: ['Catalog cannot be empty'],
+        warnings: []
+      };
+    }
+    
+    for (let i = 0; i < products.length; i++) {
+      const product = products[i];
+      const baseErrorPrefix = `Product at index ${i} (${product.id || 'unknown'}): `;
+      
+      // Validate required fields
+      if (!product.id) {
+        errors.push(`${baseErrorPrefix}ID is required`);
       }
-
-      // Validate price
-      if (typeof product.price === 'number') {
-        if (product.price < this.MIN_PRICE) {
-          errors.push({
-            field: 'price',
-            message: `Product price must be at least $${this.MIN_PRICE}`,
-            productId: product.id
-          });
-        }
-      } else {
-        errors.push({
-          field: 'price',
-          message: 'Product price must be a number',
-          productId: product.id
-        });
+      
+      if (!product.name) {
+        errors.push(`${baseErrorPrefix}Name is required`);
       }
-
-      // Validate inventory
-      if (typeof product.inventory === 'number' && product.inventory < 0) {
-        errors.push({
-          field: 'inventory',
-          message: 'Product inventory cannot be negative',
-          productId: product.id
-        });
+      
+      if (!product.category) {
+        errors.push(`${baseErrorPrefix}Category is required`);
       }
-
-      // Warn on potential issues
-      if (product.tags && Array.isArray(product.tags) && product.tags.length === 0) {
-        warnings.push({
-          field: 'tags',
-          message: 'Product has no tags - consider adding for better searchability',
-          productId: product.id
-        });
+      
+      if (typeof product.price !== 'number' || product.price < 0) {
+        errors.push(`${baseErrorPrefix}Price must be a non-negative number`);
       }
-
-      if (product.images && Array.isArray(product.images) && product.images.length === 0) {
-        warnings.push({
-          field: 'images',
-          message: 'Product has no images - consider adding for better user experience',
-          productId: product.id
-        });
+      
+      if (product.description && typeof product.description !== 'string') {
+        errors.push(`${baseErrorPrefix}Description must be a string`);
       }
-    });
-
+      
+      if (product.images && !Array.isArray(product.images)) {
+        errors.push(`${baseErrorPrefix}Images must be an array`);
+      }
+      
+      // Check for deprecated fields
+      if (product.old_field) {
+        warnings.push(`${baseErrorPrefix}old_field is deprecated and will be removed in future versions`);
+      }
+    }
+    
     return {
       isValid: errors.length === 0,
       errors,
       warnings
     };
+  }
+  
+  static async validateCatalogFromUrl(url: string): Promise<ValidationResult> {
+    try {
+      const response = await fetch(url);
+      
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+      
+      const contentType = response.headers.get('content-type');
+      if (!contentType || !contentType.includes('application/json')) {
+        return {
+          isValid: false,
+          errors: [`Response content type must be application/json, got ${contentType}`],
+          warnings: []
+        };
+      }
+      
+      const products = await response.json();
+      return this.validateProducts(products);
+    } catch (error) {
+      console.error('Error validating catalog from URL:', error);
+      
+      if (error instanceof TypeError && error.message.includes('fetch')) {
+        return {
+          isValid: false,
+          errors: [`Failed to fetch catalog from URL: ${url}`],
+          warnings: []
+        };
+      }
+      
+      return {
+        isValid: false,
+        errors: [error instanceof Error ? error.message : 'Unknown error occurred while validating catalog'],
+        warnings: []
+      };
+    }
   }
 }
